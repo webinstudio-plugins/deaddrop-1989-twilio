@@ -1,0 +1,27 @@
+{
+  "name": "deaddrop-1989-twilio",
+  "version": "1.0.0",
+  "description": "DeadDrop 1989 — East Berlin Cold War Voice-First NPC thriller built natively on Twilio ConversationRelay",
+  "type": "module",
+  "main": "server/index.mjs",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "dev": "node --watch server/index.mjs",
+    "test": "node --test tests/deaddrop.test.mjs"
+  },
+  "keywords": [
+    "twilio",
+    "conversation-relay",
+    "voice-ai",
+    "npc",
+    "hackathon",
+    "websocket"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

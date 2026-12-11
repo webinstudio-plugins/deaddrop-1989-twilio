@@ -1,0 +1,17 @@
+﻿services:
+  - type: web
+    name: deaddrop-1989-twilio
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8788"
+      - key: SKIP_TWILIO_SIGNATURE
+        value: "false"
+      - key: OUTBOUND_ALLOWED_PREFIXES
+        value: "+1,+82"
+      - key: OUTBOUND_MAX_DURATION_SEC
+        value: "300"
+      - key: OUTBOUND_RATE_LIMIT_PER_MIN
+        value: "5"
