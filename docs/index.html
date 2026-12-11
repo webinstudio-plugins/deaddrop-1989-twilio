@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DEADDROP 1989 // East Berlin CRT Wiretap Console</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0f0c'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23ef4444'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="crt-scanlines" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="rec-dot" id="recDot"></span>
+        <div>
+          <h1>DEADDROP 1989 <span class="badge">TWILIO CONVERSATIONRELAY</span></h1>
+          <p class="subtitle">SECTOR IV WIRETAP · ALEXANDERPLATZ U-BAHN PLATFORM B · NOV 1989 · 24/7 BROWSER MIRROR</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="status-pill" id="wsStatusPill">RELAY: STANDBY</div>
+        <div class="status-pill amber" id="stagePill">STAGE 1 · CONTACT VERIFICATION</div>
+        <button id="dossierBtn" class="btn btn-amber">EXPORT CLASSIFIED DOSSIER</button>
+      </div>
+    </header>
+
+    <main class="console-grid">
+      <!-- LEFT COLUMN: PAYPHONE RELAY SIMULATOR -->
+      <section class="panel left-col">
+        <div class="panel-header">
+          <h2>01 // PAYPHONE RELAY SIMULATOR</h2>
+          <span class="tag" id="callTimer">00:00</span>
+        </div>
+
+        <div class="waveform-wrap">
+          <canvas id="waveformCanvas" width="380" height="72"></canvas>
+          <div class="waveform-caption">
+            <span id="audioStateLabel">CARRIER IDLE // 300-3400 HZ</span>
+            <span id="abortLatencyLabel">BARGE-IN: READY</span>
+          </div>
+        </div>
+
+        <div class="call-actions">
+          <button id="startCallBtn" class="btn btn-emerald">START WIRE CALL</button>
+          <button id="interruptBtn" class="btn btn-crimson" disabled>BARGE-IN INTERRUPT</button>
+          <button id="endCallBtn" class="btn btn-ghost" disabled>DROP LINE</button>
+        </div>
+
+        <div class="speech-toggles">
+          <label class="toggle-item">
+            <input type="checkbox" id="ttsToggle" />
+            <span>Browser TTS Voice</span>
+          </label>
+          <button id="micBtn" class="btn btn-small">MIC: PUSH TO TALK</button>
+        </div>
+
+        <form id="promptForm" class="prompt-form">
+          <input
+            id="promptInput"
+            type="text"
+            placeholder="Speak over the wire to Maren Voss..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-amber">TRANSMIT</button>
+        </form>
+
+        <div class="quick-lines">
+          <div class="section-label">TACTICAL CALLER PROMPTS</div>
+          <div class="chip-grid">
+            <button class="quick-btn" data-prompt="Stay calm, I am your Berlin extraction handler. Do you have the microfiche reel?">Verify &amp; Microfiche</button>
+            <button class="quick-btn" data-prompt="Keep your voice down and breathe. What is the cipher for the service tunnel door?">Probe Cipher</button>
+            <button class="quick-btn" data-prompt="Who burned the Prenzlauer Berg safe house? Was it Inspector Richter?">Probe Mole</button>
+            <button class="quick-btn" data-prompt="Why did your story about Checkpoint Charlie change? Are you working for Stasi?">Interrogate Contradiction</button>
+            <button class="quick-btn" data-prompt="Blast door is open—move through the service tunnel and extract now!">Order Extraction</button>
+            <button class="quick-btn" data-prompt="Hand the reel over to Inspector Richter and surrender on the platform.">Double-Cross Order</button>
+          </div>
+        </div>
+
+        <div class="keypad-section">
+          <div class="section-label">
+            TOUCH-TONE PAYPHONE KEYPAD (DTMF)
+            <span class="dtmf-seq" id="dtmfBufferLabel">SEQ: ---</span>
+          </div>
+          <div class="keypad-grid" id="keypadGrid">
+            <button class="dtmf-key" data-digit="1"><strong>1</strong><span>RELAY 1</span></button>
+            <button class="dtmf-key" data-digit="2"><strong>2</strong><span>RELAY 2</span></button>
+            <button class="dtmf-key" data-digit="3"><strong>3</strong><span>RELAY 3</span></button>
+            <button class="dtmf-key" data-digit="4"><strong>4</strong><span>CIPHER</span></button>
+            <button class="dtmf-key" data-digit="5"><strong>5</strong><span>AUX</span></button>
+            <button class="dtmf-key" data-digit="6"><strong>6</strong><span>AUX</span></button>
+            <button class="dtmf-key accent-amber" data-digit="7"><strong>7</strong><span>LIGHTS OUT</span></button>
+            <button class="dtmf-key" data-digit="8"><strong>8</strong><span>AUX</span></button>
+            <button class="dtmf-key" data-digit="9"><strong>9</strong><span>AUX</span></button>
+            <button class="dtmf-key" data-digit="*"><strong>*</strong><span>CLINK</span></button>
+            <button class="dtmf-key accent-emerald" data-digit="0"><strong>0</strong><span>HOLD BREATH</span></button>
+            <button class="dtmf-key" data-digit="#"><strong>#</strong><span>STATUS</span></button>
+          </div>
+          <p class="dtmf-hint">TIP: Dial <code>7</code> to kill floodlights · Dial <code>4 → 7 → 2</code> to unlock the Service Tunnel Blast Door</p>
+        </div>
+      </section>
+
+      <!-- CENTER COLUMN: EMOTIONAL TELEMETRY, TACTICAL MAP & TRANSCRIPT -->
+      <section class="panel center-col">
+        <div class="panel-header">
+          <h2>02 // MAREN VOSS LIVE TELEMETRY</h2>
+          <span class="tag" id="endingBanner">ACTIVE MISSION</span>
+        </div>
+
+        <div class="gauges-grid">
+          <div class="gauge-card">
+            <div class="gauge-head"><span>TRUST</span><strong id="valTrust">35%</strong></div>
+            <div class="bar-track"><div class="bar-fill emerald" id="barTrust" style="width: 35%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>PANIC</span><strong id="valPanic">42%</strong></div>
+            <div class="bar-track"><div class="bar-fill crimson" id="barPanic" style="width: 42%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>STEALTH</span><strong id="valStealth">68%</strong></div>
+            <div class="bar-track"><div class="bar-fill amber" id="barStealth" style="width: 68%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>STASI PATROL</span><strong id="valPatrol">54m</strong></div>
+            <div class="bar-track"><div class="bar-fill patrol" id="barPatrol" style="width: 90%"></div></div>
+          </div>
+        </div>
+
+        <div class="map-card">
+          <div class="section-label">
+            <span>U-BAHN PLATFORM B // TACTICAL RADAR</span>
+            <span id="mapStatusBadges">FLOODLIGHTS: ON · BLAST DOOR: LOCKED</span>
+          </div>
+          <svg id="tacticalMap" viewBox="0 0 600 175" role="img" aria-label="U-Bahn Platform B Tactical Map">
+            <rect x="0" y="0" width="600" height="175" fill="#070a08" />
+            <!-- Rail tracks -->
+            <line x1="15" y1="32" x2="585" y2="32" stroke="#1e2d24" stroke-width="3" stroke-dasharray="10 6" />
+            <line x1="15" y1="48" x2="585" y2="48" stroke="#1e2d24" stroke-width="3" stroke-dasharray="10 6" />
+            <!-- Platform slab -->
+            <rect x="25" y="62" width="550" height="88" rx="6" fill="#0e1612" stroke="#1f3529" stroke-width="2" />
+            <!-- Floodlight cone -->
+            <polygon id="floodlightCone" points="280,62 210,148 350,148" fill="rgba(245, 158, 11, 0.14)" />
+            <!-- Pillars -->
+            <rect x="165" y="95" width="16" height="24" fill="#23372c" stroke="#3c5e4b" />
+            <rect x="330" y="95" width="16" height="24" fill="#23372c" stroke="#3c5e4b" />
+            <!-- Payphone booth (Maren cover) -->
+            <rect x="125" y="92" width="28" height="30" rx="3" fill="#0a261c" stroke="#10b981" stroke-width="2" />
+            <circle cx="139" cy="107" r="6" fill="#10b981" />
+            <text x="112" y="138" fill="#10b981" font-size="10" font-family="monospace">MAREN (PAYPHONE)</text>
+            <!-- Blast door -->
+            <rect id="blastDoorRect" x="48" y="85" width="16" height="44" rx="2" fill="#3a1212" stroke="#ef4444" stroke-width="2" />
+            <text id="blastDoorText" x="28" y="144" fill="#ef4444" font-size="10" font-family="monospace">DOOR LOCKED</text>
+            <!-- Stairs / Patrol entry -->
+            <rect x="520" y="75" width="45" height="58" fill="#141916" stroke="#38443d" />
+            <text x="515" y="145" fill="#9ca3af" font-size="10" font-family="monospace">STAIRS</text>
+            <!-- Stasi Patrol marker -->
+            <g id="patrolMarker" transform="translate(510, 107)">
+              <circle cx="0" cy="0" r="14" fill="rgba(239, 68, 68, 0.22)" />
+              <circle cx="0" cy="0" r="6" fill="#ef4444" />
+              <text x="-22" y="-14" fill="#ef4444" font-size="10" font-family="monospace">PATROL</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="transcript-panel">
+          <div class="section-label">
+            <span>LIVE INTERCEPT TRANSCRIPT</span>
+            <span id="interruptCountLabel">INTERRUPTS: 0</span>
+          </div>
+          <div id="transcriptFeed" class="transcript-feed"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: CLUES, ENDINGS, PROTOCOL INSPECTOR -->
+      <section class="panel right-col">
+        <div class="panel-header">
+          <h2>03 // CLUES &amp; BRANCHING GRAPH</h2>
+          <span class="tag" id="clueProgressLabel">0 / 6 CLUES</span>
+        </div>
+
+        <div class="clues-grid" id="cluesGrid"></div>
+
+        <div class="endings-section">
+          <div class="section-label">BRANCHING OUTCOMES</div>
+          <div class="endings-grid" id="endingsGrid">
+            <div class="ending-card" data-ending="EXTRACTED">
+              <strong>EXTRACTED</strong>
+              <span>Blast door unlocked + escape order</span>
+            </div>
+            <div class="ending-card" data-ending="DOUBLE_AGENT">
+              <strong>DOUBLE AGENT</strong>
+              <span>Betrayal or 3+ contradictions</span>
+            </div>
+            <div class="ending-card" data-ending="COMPROMISED">
+              <strong>COMPROMISED</strong>
+              <span>Stasi patrol closes to 0m</span>
+            </div>
+            <div class="ending-card" data-ending="LOCKDOWN">
+              <strong>LOCKDOWN</strong>
+              <span>Station sealed / mission aborted</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="inspector-section">
+          <div class="section-label">CONVERSATIONRELAY FRAME INSPECTOR</div>
+          <div id="frameInspector" class="frame-inspector"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- DOSSIER MODAL -->
+    <dialog id="dossierModal" class="dossier-modal">
+      <div class="modal-head">
+        <h3>CLASSIFIED WIRETAP DOSSIER (PII-REDACTED)</h3>
+        <button id="closeModalBtn" class="btn btn-small">CLOSE</button>
+      </div>
+      <pre id="dossierPreview"></pre>
+    </dialog>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
