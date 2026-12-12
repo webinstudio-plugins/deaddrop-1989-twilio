@@ -1,4 +1,4 @@
-﻿services:
+services:
   - type: web
     name: deaddrop-1989-twilio
     runtime: docker
@@ -7,8 +7,18 @@
     envVars:
       - key: PORT
         value: "8788"
-      - key: SKIP_TWILIO_SIGNATURE
-        value: "false"
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: WIRETAP_SECRET
+        generateValue: true
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: OUTBOUND_CALL_SECRET
+        generateValue: true
       - key: OUTBOUND_ALLOWED_PREFIXES
         value: "+1,+82"
       - key: OUTBOUND_MAX_DURATION_SEC

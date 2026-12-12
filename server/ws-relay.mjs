@@ -1,277 +1,126 @@
-import { WebSocketServer } from 'ws';
-import { performance } from 'node:perf_hooks';
-import { PersonaEngine } from './persona-engine.mjs';
-import { streamNpcReply } from './llm-adapter.mjs';
-import { redactPII } from './twilio-security.mjs';
+import { WebSocketServer, WebSocket } from 'ws';
+import { RelaySession } from '../shared/relay.mjs';
+import { buildTwiML } from '../shared/twiml.mjs';
+import { canMonitor, deriveWsUrl, validUpgrade } from './twilio-security.mjs';
+import { optionalNarrator } from './llm-adapter.mjs';
 
-/**
- * Manages Twilio ConversationRelay `/ws` sessions and live `/ws/wiretap` console subscribers.
- */
+function send(ws, message) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > 2 ** 20) return ws.close(1013, 'Slow reader');
+  ws.send(JSON.stringify(message));
+}
+
 export class RelayHub {
   constructor(config) {
     this.config = config;
-    this.sessions = new Map();
-    this.latestSessionId = null;
+    this.sessions = new Set();
     this.wiretapClients = new Set();
-    this.protocolFrames = [];
+    this.latest = new RelaySession({ mode: 'server' });
+    this.generate = optionalNarrator(config);
   }
 
-  getOrCreateSession(sessionId = 'live-wiretap') {
-    if (!this.sessions.has(sessionId)) {
-      const engine = new PersonaEngine(sessionId);
-      this.sessions.set(sessionId, {
-        id: sessionId,
-        engine,
-        callSid: null,
-        from: null,
-        to: null,
-        activeAbort: null,
-        streamStartedAt: 0,
-        streamedBuffer: '',
-        startedAt: new Date().toISOString(),
-        endedAt: null,
-        status: 'ACTIVE',
-      });
+  getLatestSession() { return this.latest; }
+  getDossier() { return this.latest.dossier(); }
+  get activeCalls() { return [...this.sessions].filter(s => s.status === 'LIVE').length; }
+
+  observe(session, message) {
+    // Follow just one call at a time. Never merge histories or token streams
+    // when two callers dial in at once.
+    if (message.kind === 'setup') {
+      this.latest = session;
+      message = { ...message, frames: session.frames };
     }
-    this.latestSessionId = sessionId;
-    return this.sessions.get(sessionId);
+    if (this.latest !== session) return;
+    for (const ws of this.wiretapClients) send(ws, message);
   }
 
-  getLatestSession() {
-    if (this.latestSessionId && this.sessions.has(this.latestSessionId)) {
-      return this.sessions.get(this.latestSessionId);
-    }
-    return this.getOrCreateSession('live-wiretap');
+  monitor(ws, req) {
+    this.wiretapClients.add(ws);
+    ws.on('error', () => ws.terminate());
+    ws.on('close', () => this.wiretapClients.delete(ws));
+    send(ws, this.latest.snapshot('init', {
+      frames: this.latest.frames,
+      xml: buildTwiML(deriveWsUrl(req, this.config.publicBaseUrl), this.config),
+      configured: !!(this.config.publicBaseUrl && this.config.twilioAuthToken),
+    }));
+    ws.on('message', () => ws.close(1008, 'Read only'));
   }
 
-  recordFrame(direction, frame) {
-    const entry = {
-      ts: new Date().toISOString(),
-      direction,
-      type: frame?.type || 'unknown',
-      payload: frame,
-    };
-    this.protocolFrames.push(entry);
-    if (this.protocolFrames.length > 80) {
-      this.protocolFrames.shift();
-    }
-    this.broadcastWiretap({ kind: 'protocol_frame', entry });
-  }
-
-  broadcastWiretap(payload) {
-    const encoded = JSON.stringify(payload);
-    for (const client of this.wiretapClients) {
-      if (client.readyState === 1) {
-        client.send(encoded);
-      }
-    }
-  }
-
-  broadcastState(session) {
-    this.broadcastWiretap({
-      kind: 'state_update',
-      state: session.engine.snapshot(),
-      status: session.status,
+  relay(ws) {
+    const session = new RelaySession({
+      mode: 'server', greeting: this.config.welcomeGreeting, generate: this.generate,
+      send: frame => send(ws, frame),
+      observe: message => this.observe(session, message),
     });
-  }
-
-  getDossier() {
-    const session = this.getLatestSession();
-    const snap = session.engine.snapshot();
-    return {
-      classification: 'TOP SECRET // STASI-WIRETAP-1989',
-      operation: 'DEAD-DROP-ALEXANDERPLATZ',
-      generatedAt: new Date().toISOString(),
-      sessionId: redactPII(session.id),
-      callSid: session.callSid ? redactPII(session.callSid) : 'SIMULATOR-LOCAL',
-      callerParty: session.from ? redactPII(session.from) : '[REDACTED_E164]',
-      calledParty: session.to ? redactPII(session.to) : '[REDACTED_E164]',
-      status: session.status,
-      outcome: snap.activeEnding,
-      telemetry: {
-        trust: snap.trust,
-        panic: snap.panic,
-        stealth: snap.stealth,
-        patrolMeters: snap.patrolMeters,
-        stage: snap.stage,
-        stageLabel: snap.stageLabel,
-        turnCount: snap.turnCount,
-        contradictionsCaught: snap.contradictionsCaught,
-        lightsOut: snap.lightsOut,
-        gateUnlocked: snap.gateUnlocked,
-      },
-      discoveredClues: snap.allClues.filter((c) => snap.discoveredClues.includes(c.id)),
-      interruptTelemetry: snap.interruptLog.map((item) => ({
-        ...item,
-        utteranceUntilInterrupt: redactPII(item.utteranceUntilInterrupt),
-      })),
-      transcript: snap.history.map((msg) => ({
-        role: msg.role,
-        interrupted: Boolean(msg.interrupted),
-        content: redactPII(msg.content),
-      })),
-    };
-  }
-
-  attachToServer(httpServer) {
-    const relayWss = new WebSocketServer({ noServer: true });
-    const wiretapWss = new WebSocketServer({ noServer: true });
-
-    httpServer.on('upgrade', (req, socket, head) => {
-      const pathname = new URL(req.url || '/', 'http://localhost').pathname;
-      if (pathname === '/ws') {
-        relayWss.handleUpgrade(req, socket, head, (ws) => {
-          relayWss.emit('connection', ws, req);
-        });
-      } else if (pathname === '/ws/wiretap') {
-        wiretapWss.handleUpgrade(req, socket, head, (ws) => {
-          wiretapWss.emit('connection', ws, req);
-        });
-      } else {
-        socket.destroy();
+    this.sessions.add(session);
+    const setupTimeout = setTimeout(() => ws.close(1008, 'Setup required'), 10000);
+    let count = 0;
+    ws.on('error', () => ws.terminate());
+    ws.on('close', () => {
+      clearTimeout(setupTimeout);
+      session.close();
+      this.sessions.delete(session);
+      if (this.latest === session) {
+        const active = [...this.sessions].reverse().find(s => s.status === 'LIVE');
+        if (active) this.observe(active, active.snapshot('setup'));
+        else {
+          clearTimeout(this.purge);
+          this.purge = setTimeout(() => {
+            if (this.latest === session) {
+              this.latest = new RelaySession({ mode: 'server' });
+              this.observe(this.latest, this.latest.snapshot('init', { frames: [] }));
+            }
+          }, 15 * 60000);
+          this.purge.unref();
+        }
       }
     });
 
-    wiretapWss.on('connection', (ws) => {
-      this.wiretapClients.add(ws);
-      const latest = this.getLatestSession();
-      ws.send(
-        JSON.stringify({
-          kind: 'init',
-          state: latest.engine.snapshot(),
-          status: latest.status,
-          frames: this.protocolFrames.slice(-25),
-        })
-      );
-      ws.on('close', () => this.wiretapClients.delete(ws));
+    ws.on('message', (data, binary) => {
+      if (binary) return ws.close(1003, 'Text only');
+      if (++count > 512 || session.engine.history.length > 400) return ws.close(1008, 'Session limit');
+      let frame;
+      try {
+        frame = JSON.parse(data.toString('utf8'));
+      } catch {
+        return ws.close(1007, 'Malformed JSON');
+      }
+      if (!frame || typeof frame.type !== 'string' ||
+          ((session.status === 'STANDBY') !== (frame.type === 'setup'))) {
+        return ws.close(1008, 'Expected one setup per connection');
+      }
+      if (frame.type === 'setup') {
+        if (this.config.twilioAccountSid && frame.accountSid !== this.config.twilioAccountSid) {
+          return ws.close(1008, 'Wrong account');
+        }
+        clearTimeout(setupTimeout);
+      }
+      // Do not await an in-progress turn in this listener. Interrupt frames
+      // must reach AbortController while generation is still blocked on I/O.
+      try {
+        Promise.resolve(session.receive(frame)).catch(() => ws.close(1011, 'Relay failure'));
+      } catch {
+        ws.close(1007, 'Invalid frame');
+      }
     });
+  }
 
-    relayWss.on('connection', (ws) => {
-      let currentSession = null;
-
-      const sendRelay = (frame) => {
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify(frame));
-        }
-        this.recordFrame('OUT', frame);
-      };
-
-      const abortActiveStream = () => {
-        if (currentSession?.activeAbort) {
-          currentSession.activeAbort.abort('barge-in');
-          currentSession.activeAbort = null;
-        }
-      };
-
-      ws.on('message', async (rawData) => {
-        let msg;
-        try {
-          msg = JSON.parse(rawData.toString('utf8'));
-        } catch {
-          return;
-        }
-        this.recordFrame('IN', msg);
-
-        if (msg.type === 'setup') {
-          const sid = msg.callSid || msg.sessionId || `call-${Date.now()}`;
-          currentSession = this.getOrCreateSession(sid);
-          if (msg.reset) {
-            this.sessions.delete(sid);
-            currentSession = this.getOrCreateSession(sid);
-          }
-          currentSession.callSid = msg.callSid || null;
-          currentSession.from = msg.from || null;
-          currentSession.to = msg.to || null;
-          currentSession.status = 'LIVE';
-          this.broadcastWiretap({
-            kind: 'setup',
-            sessionId: sid,
-            state: currentSession.engine.snapshot(),
-          });
-          return;
-        }
-
-        if (!currentSession) {
-          currentSession = this.getLatestSession();
-        }
-
-        if (msg.type === 'interrupt') {
-          const t0 = performance.now();
-          abortActiveStream();
-          const abortElapsed = Math.max(0.05, performance.now() - t0);
-          const snippet = msg.utteranceUntilInterrupt || currentSession.streamedBuffer;
-          const entry = currentSession.engine.handleInterrupt({
-            utteranceUntilInterrupt: snippet,
-            bargeInAbortMs: abortElapsed,
-          });
-          currentSession.streamedBuffer = '';
-          this.broadcastWiretap({
-            kind: 'interrupt',
-            entry,
-            state: currentSession.engine.snapshot(),
-          });
-          return;
-        }
-
-        if (msg.type === 'dtmf') {
-          abortActiveStream();
-          const result = currentSession.engine.handleDtmf(msg.digit);
-          sendRelay({ type: 'text', token: result.text, last: true });
-          this.broadcastState(currentSession);
-          return;
-        }
-
-        if (msg.type === 'prompt') {
-          abortActiveStream();
-          const ac = new AbortController();
-          currentSession.activeAbort = ac;
-          currentSession.streamStartedAt = performance.now();
-          currentSession.streamedBuffer = '';
-
-          const tokenDelayMs = Number.isFinite(msg.tokenDelayMs) ? msg.tokenDelayMs : 12;
-          const res = await streamNpcReply({
-            engine: currentSession.engine,
-            callerText: msg.voicePrompt || '',
-            config: this.config,
-            signal: ac.signal,
-            tokenDelayMs,
-            onToken: async (token) => {
-              if (ac.signal.aborted) return;
-              currentSession.streamedBuffer += token;
-              sendRelay({ type: 'text', token, last: false });
-              this.broadcastWiretap({
-                kind: 'npc_token',
-                token,
-                speaking: true,
-              });
-            },
-          });
-
-          if (!res.aborted && !ac.signal.aborted) {
-            sendRelay({ type: 'text', token: '', last: true });
-            currentSession.activeAbort = null;
-          }
-          this.broadcastWiretap({
-            kind: 'npc_done',
-            aborted: res.aborted,
-            state: currentSession.engine.snapshot(),
-          });
-          return;
-        }
-
-        if (msg.type === 'end') {
-          abortActiveStream();
-          currentSession.status = 'ENDED';
-          currentSession.endedAt = new Date().toISOString();
-          this.broadcastState(currentSession);
-        }
-      });
-
-      ws.on('close', () => {
-        abortActiveStream();
+  attachToServer(server) {
+    const options = { noServer: true, maxPayload: 16384, perMessageDeflate: false };
+    const relayWss = new WebSocketServer(options);
+    const wiretapWss = new WebSocketServer(options);
+    server.on('upgrade', (req, socket, head) => {
+      socket.on('error', () => socket.destroy());
+      const monitor = req.url === '/ws/wiretap';
+      const accepted = monitor ? canMonitor(req, this.config) : req.url === '/ws' && validUpgrade(req, this.config);
+      if (!accepted) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      const target = monitor ? wiretapWss : relayWss;
+      target.handleUpgrade(req, socket, head, ws => {
+        if (monitor) this.monitor(ws, req);
+        else this.relay(ws);
       });
     });
-
+    server.on('close', () => clearTimeout(this.purge));
     return { relayWss, wiretapWss };
   }
 }

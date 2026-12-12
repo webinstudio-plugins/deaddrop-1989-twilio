@@ -1,4 +1,13 @@
-﻿node_modules/
+node_modules/
 .env
+.env.*
+!.env.example
+.local/
+.qa/
+*.mp4
+*.mp3
+*.pem
+*.key
+*.p12
 *.log
 .DS_Store

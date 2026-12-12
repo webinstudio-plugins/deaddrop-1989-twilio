@@ -1,438 +1,505 @@
-import { PersonaEngine } from './persona-engine.mjs';
+import { RelaySession } from './relay.mjs';
+import { PersonaEngine, ALL_CLUES, QUICK_LINES, ENDING_INFO } from './persona-engine.mjs';
+import { PayphoneAudio, waveform } from './audio.mjs';
+import { icon } from './icons.mjs';
+import { $, node, label, button, elapsed, pad, openDialog, showCut, notify } from './ui.mjs';
+import { mountMap } from './platform.mjs';
+import { createInspector } from './inspector.mjs';
+import { createCaseFile } from './case-file.mjs';
 
-let sessionId = `sim-${Date.now()}`;
-let engine = new PersonaEngine(sessionId);
-let callActive = false;
-let callStatus = 'ACTIVE';
-let npcSpeaking = false;
-let currentNpcStreamBuffer = '';
-let activeAbort = null;
-let callSeconds = 0;
-let callTimerHandle = null;
-let bargeInFlashUntil = 0;
+// Only Node serves /live. An ordinary page load, including a project subpath,
+// requires static files alone. Never probe a Pages host for APIs or sockets.
+const live = location.pathname === '/live';
+const serverHere = live || performance.getEntriesByType('navigation')[0]?.serverTiming?.some(t => t.name === 'deaddrop');
+const audio = new PayphoneAudio(text => { updateAudioIcon(); notify(text); });
+const inspector = createInspector();
+const dossier = createCaseFile(inspectClue);
+const map = $('map');
+const renderMap = mountMap(map, inspectPoint);
+let state = new PersonaEngine('standby').snapshot();
+let meta = { mode: live ? 'server' : 'simulator', status: 'STANDBY', startedAt: null, endedAt: null, callSid: null };
+let session, view, demo, tokenTarget, monitor;
+let toneUntil = 0, cutUntil = 0;
+const canPlay = () => !live && meta.status === 'LIVE' && state.activeEnding === 'NONE';
 
-const el = {
-  wsStatusPill: document.getElementById('wsStatusPill'),
-  stagePill: document.getElementById('stagePill'),
-  callTimer: document.getElementById('callTimer'),
-  startCallBtn: document.getElementById('startCallBtn'),
-  interruptBtn: document.getElementById('interruptBtn'),
-  endCallBtn: document.getElementById('endCallBtn'),
-  promptForm: document.getElementById('promptForm'),
-  promptInput: document.getElementById('promptInput'),
-  ttsToggle: document.getElementById('ttsToggle'),
-  micBtn: document.getElementById('micBtn'),
-  keypadGrid: document.getElementById('keypadGrid'),
-  dtmfBufferLabel: document.getElementById('dtmfBufferLabel'),
-  valTrust: document.getElementById('valTrust'),
-  valPanic: document.getElementById('valPanic'),
-  valStealth: document.getElementById('valStealth'),
-  valPatrol: document.getElementById('valPatrol'),
-  barTrust: document.getElementById('barTrust'),
-  barPanic: document.getElementById('barPanic'),
-  barStealth: document.getElementById('barStealth'),
-  barPatrol: document.getElementById('barPatrol'),
-  floodlightCone: document.getElementById('floodlightCone'),
-  blastDoorRect: document.getElementById('blastDoorRect'),
-  blastDoorText: document.getElementById('blastDoorText'),
-  patrolMarker: document.getElementById('patrolMarker'),
-  mapStatusBadges: document.getElementById('mapStatusBadges'),
-  transcriptFeed: document.getElementById('transcriptFeed'),
-  interruptCountLabel: document.getElementById('interruptCountLabel'),
-  cluesGrid: document.getElementById('cluesGrid'),
-  clueProgressLabel: document.getElementById('clueProgressLabel'),
-  endingsGrid: document.getElementById('endingsGrid'),
-  endingBanner: document.getElementById('endingBanner'),
-  frameInspector: document.getElementById('frameInspector'),
-  audioStateLabel: document.getElementById('audioStateLabel'),
-  abortLatencyLabel: document.getElementById('abortLatencyLabel'),
-  dossierBtn: document.getElementById('dossierBtn'),
-  dossierModal: document.getElementById('dossierModal'),
-  closeModalBtn: document.getElementById('closeModalBtn'),
-  dossierPreview: document.getElementById('dossierPreview'),
-  waveformCanvas: document.getElementById('waveformCanvas'),
+for (const el of document.querySelectorAll('[data-icon]')) el.replaceWith(icon(el.dataset.icon));
+$('closeDialog').onclick = () => $('dialog').close();
+$('dialog').addEventListener('click', e => {
+  const r = $('dialog').getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('dialog').close();
+});
+$('dialog').addEventListener('close', () => {
+  if ($('mapHome')) $('mapHome').replaceWith(map);
+});
+
+function navigate() {
+  const key = location.hash.slice(1);
+  view = ['inspector', 'dossier'].includes(key) ? key : 'console';
+  if ($('dialog').open) $('dialog').close();
+  for (const link of document.querySelectorAll('[data-view]')) {
+    const active = link.dataset.view === view;
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    $('view-' + link.dataset.view).hidden = !active;
+  }
+  if (view === 'inspector') inspector.render();
+  if (view === 'dossier') dossier(state, meta);
+  if (view === 'console') scrollToLatest();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', navigate);
+
+function inspectClue(clue) {
+  const found = state.discoveredClues.includes(clue.id);
+  openDialog(clue.title, clue.icon, 'intel', label(found ? 'Intel recovered' : 'Lead · Locked', found ? 'green' : 'amber'),
+    node('p', '', found ? clue.detail : clue.hint));
+}
+
+function inspectPoint(point) {
+  if ($('mapHome')) $('mapHome').replaceWith(map);
+  if (point === 'exit') return inspectClue(ALL_CLUES.find(c => c.id === 'SIGNAL_FLARE'));
+  if (point === 'gate') return inspectClue(ALL_CLUES.find(c => c.id === 'PLATFORM_GATE'));
+  if (point === 'maren') {
+    const atExit = ['EXTRACTED', 'GHOST_PROTOCOL'].includes(state.activeEnding);
+    const where = atExit ? 'At the Spree exit' : state.gateUnlocked ? 'At the service door' : 'At the payphone behind the kiosk';
+    return openDialog('Maren Voss', 'phone', 'contact', label(where),
+      node('p', '', 'Courier, East Berlin. She carries a stolen microfiche reel with the names of border informants. Her contact is missing. You have the only open line.'));
+  }
+  openDialog('Stasi patrol', 'target', 'patrol', label(`${state.patrolMeters} meters from Maren`, 'red'),
+    node('p', '', 'Loud orders and wrong tones draw the patrol closer. Kill the lights with 7 or press 0 to hold your breath. If the patrol reaches Maren, the line goes dead.'));
+}
+
+$('expandMap').onclick = () => {
+  const home = node('div');
+  home.id = 'mapHome';
+  $('map').before(home);
+  openDialog('Alexanderplatz · Platform B', 'target', 'map', $('map'));
+};
+$('lock').onclick = () => inspectPoint('gate');
+$('lights').onclick = () => dial('7');
+$('cuts').onclick = () => showCut(state.interruptLog.at(-1));
+$('jumpKeys').onclick = () => {
+  document.querySelector('.telemetry').scrollIntoView({ block: 'start' });
+  $('keypad').firstElementChild.focus({ preventScroll: true });
+};
+$('jumpVoice').onclick = () => {
+  document.querySelector('.voice-panel').scrollIntoView({ block: 'center' });
+  $('transcript').focus({ preventScroll: true });
 };
 
-function redactPII(text) {
-  return String(text || '')
-    .replace(/\+\d{7,15}/g, '[REDACTED_E164]')
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
-    .replace(/\b(AC|SK)[a-f0-9]{32}\b/gi, '[REDACTED_TWILIO_ID]');
+const gauges = [
+  ['trust', 'Trust', '--green'], ['panic', 'Panic', '--red'],
+  ['stealth', 'Stealth', '--gold'], ['patrolMeters', 'Stasi patrol', '--cyan'],
+].map(([key, name, tone]) => {
+  const meter = node('div', 'meter');
+  meter.style.setProperty('--tone', `var(${tone})`);
+  const heading = node('div', 'meter-label', name);
+  const value = node('b');
+  value.id = key;
+  heading.append(value);
+  const track = node('div', 'track');
+  const fill = node('i');
+  track.append(fill);
+  meter.append(heading, track);
+  $('meters').append(meter);
+  return () => {
+    const distance = key === 'patrolMeters';
+    value.textContent = state[key] + (distance ? ' m' : '');
+    fill.style.width = state[key] / (distance ? 60 : 100) * 100 + '%';
+    if (distance) meter.style.setProperty('--tone', state[key] < 15 ? 'var(--red)' : 'var(--cyan)');
+  };
+});
+
+const clueKeys = ALL_CLUES.map(clue => {
+  const el = button(clue.title, () => inspectClue(clue), '', clue.icon);
+  el.dataset.clue = clue.id;
+  el.append(icon('lock'));
+  $('clues').append(el);
+  return () => {
+    const found = state.discoveredClues.includes(clue.id);
+    el.classList.toggle('found', found);
+    el.lastElementChild.replaceWith(icon(found ? 'check' : 'lock'));
+    el.setAttribute('aria-label', clue.title + (found ? ', unlocked' : ', locked'));
+  };
+});
+
+function updateTimer() {
+  $('timer').textContent = elapsed(meta.startedAt, meta.endedAt || Date.now());
 }
+setInterval(updateTimer, 1000);
 
-// Animated CRT Phosphor Waveform
-const ctx = el.waveformCanvas.getContext('2d');
-let wavePhase = 0;
-function drawWaveform() {
-  const w = el.waveformCanvas.width;
-  const h = el.waveformCanvas.height;
-  ctx.fillStyle = '#060907';
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = '#122118';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, h / 2);
-  ctx.lineTo(w, h / 2);
-  ctx.stroke();
-
-  const now = performance.now();
-  const isFlash = now < bargeInFlashUntil;
-  const amp = isFlash ? 26 : npcSpeaking ? 21 : callActive ? 5 : 2;
-  ctx.strokeStyle = isFlash ? '#ef4444' : npcSpeaking ? '#10b981' : '#f59e0b';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-
-  for (let x = 0; x < w; x += 3) {
-    const env = Math.sin((x / w) * Math.PI);
-    const y =
-      h / 2 +
-      Math.sin(x * 0.045 + wavePhase) * amp * env +
-      Math.cos(x * 0.11 - wavePhase * 1.7) * (amp * 0.35) * env;
-    if (x === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-  wavePhase += npcSpeaking ? 0.24 : 0.06;
-  requestAnimationFrame(drawWaveform);
-}
-requestAnimationFrame(drawWaveform);
-
-function speakText(text) {
-  if (!el.ttsToggle.checked || !('speechSynthesis' in window)) return;
-  window.speechSynthesis.cancel();
-  const utt = new SpeechSynthesisUtterance(text);
-  utt.rate = 1.05;
-  utt.pitch = 1.0;
-  window.speechSynthesis.speak(utt);
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function renderClues(allClues, discoveredIds) {
-  el.cluesGrid.innerHTML = '';
-  for (const clue of allClues) {
-    const found = discoveredIds.includes(clue.id);
-    const div = document.createElement('div');
-    div.className = `clue-chip${found ? ' found' : ''}`;
-    div.innerHTML = `<strong>${escapeHtml(clue.code)} · ${escapeHtml(clue.title)}</strong><span>${
-      escapeHtml(found ? clue.detail : 'SIGNAL ENCRYPTED — PROBE OR SCAN RELAYS')
-    }</span>`;
-    el.cluesGrid.appendChild(div);
-  }
-  el.clueProgressLabel.textContent = `${discoveredIds.length} / ${allClues.length} CLUES`;
-}
-
-function renderState(state, streamingOverride = null) {
-  if (!state) return;
-  el.valTrust.textContent = `${state.trust}%`;
-  el.barTrust.style.width = `${state.trust}%`;
-
-  el.valPanic.textContent = `${state.panic}%`;
-  el.barPanic.style.width = `${state.panic}%`;
-
-  el.valStealth.textContent = `${state.stealth}%`;
-  el.barStealth.style.width = `${state.stealth}%`;
-
-  el.valPatrol.textContent = `${state.patrolMeters}m`;
-  el.barPatrol.style.width = `${Math.round((state.patrolMeters / 60) * 100)}%`;
-
-  el.stagePill.textContent = state.stageLabel.toUpperCase();
-  el.dtmfBufferLabel.textContent = `SEQ: ${state.dtmfBuffer || '---'}`;
-  el.interruptCountLabel.textContent = `INTERRUPTS: ${state.interruptLog.length}`;
-
-  // Update U-Bahn Tactical SVG
-  el.floodlightCone.setAttribute(
-    'fill',
-    state.lightsOut ? 'rgba(245, 158, 11, 0.02)' : 'rgba(245, 158, 11, 0.16)'
-  );
-  el.blastDoorRect.setAttribute('fill', state.gateUnlocked ? '#0b3526' : '#3a1212');
-  el.blastDoorRect.setAttribute('stroke', state.gateUnlocked ? '#10b981' : '#ef4444');
-  el.blastDoorText.setAttribute('fill', state.gateUnlocked ? '#10b981' : '#ef4444');
-  el.blastDoorText.textContent = state.gateUnlocked ? 'DOOR OPEN' : 'DOOR LOCKED';
-
-  const patrolX = Math.round(145 + (state.patrolMeters / 60) * 375);
-  el.patrolMarker.setAttribute('transform', `translate(${patrolX}, 107)`);
-
-  el.mapStatusBadges.textContent = `FLOODLIGHTS: ${
-    state.lightsOut ? 'OUT' : 'ON'
-  } · BLAST DOOR: ${state.gateUnlocked ? 'OPEN' : 'LOCKED'}`;
-
-  renderClues(state.allClues || [], state.discoveredClues || []);
-
-  // Endings
-  el.endingBanner.textContent =
-    state.activeEnding === 'NONE' ? 'ACTIVE MISSION' : `OUTCOME: ${state.activeEnding}`;
-  for (const card of el.endingsGrid.querySelectorAll('.ending-card')) {
-    card.classList.toggle('active', card.dataset.ending === state.activeEnding);
-  }
-
-  // Transcript
-  el.transcriptFeed.innerHTML = '';
-  const items = state.history || [];
-  items.forEach((item, idx) => {
-    const isStreamingLast =
-      streamingOverride !== null && idx === items.length - 1 && item.role === 'assistant';
-    const content = isStreamingLast ? streamingOverride : item.content;
-    const div = document.createElement('div');
-    div.className = `msg ${item.role}${item.interrupted ? ' interrupted' : ''}`;
-    const who = item.role === 'user' ? 'HANDLER (YOU)' : 'MAREN VOSS';
-    div.innerHTML = `<div class="msg-meta">${who}${
-      item.interrupted ? ' · <span class="interrupt-badge">BARGE-IN TRUNCATED</span>' : ''
-    }</div><div>${escapeHtml(content)}</div>`;
-    el.transcriptFeed.appendChild(div);
+function renderState() {
+  updateTimer();
+  const ending = ENDING_INFO[state.activeEnding];
+  const ended = meta.status === 'ENDED';
+  const status = $('lineStatus');
+  status.textContent = ended ? 'Closed' : meta.status === 'LIVE' ? (meta.speaking ? 'Speaking' : 'Connected') : 'Standby';
+  status.classList.toggle('green', meta.status === 'LIVE');
+  $('stage').textContent = ending ? 'Outcome' : `Stage ${pad(state.stage)} / 04`;
+  $('mission').textContent = ending?.title || state.stageLabel;
+  [...document.querySelector('.stage-bars').children].forEach((el, i) => el.classList.toggle('active', i < state.stage));
+  $('emotion').textContent = state.panic >= 60 ? 'Panicked' : state.trust >= 65 ? 'Resolute' : state.panic < 30 ? 'Steady' : 'Guarded';
+  $('emotion').classList.toggle('red', state.panic >= 60);
+  $('frequency').textContent = ['148.9 MHz', '143.1 MHz', '146.2 MHz', '151.3 MHz'][state.activeRelayFreq || 0];
+  for (const update of [...gauges, ...clueKeys]) update();
+  $('clueCount').textContent = `${state.discoveredClues.length} / 6 clues`;
+  renderMap(state);
+  $('lights').setAttribute('aria-pressed', String(state.lightsOut));
+  $('lights').disabled = !canPlay();
+  $('lightState').textContent = state.lightsOut ? 'OFF' : 'ON';
+  $('lightState').className = state.lightsOut ? 'green' : 'amber';
+  $('gateState').textContent = state.gateUnlocked ? 'OPEN' : 'LOCKED';
+  $('gateState').className = state.gateUnlocked ? 'green' : 'red';
+  $('lock').querySelector('svg').replaceWith(icon(state.gateUnlocked ? 'open' : 'lock'));
+  [...$('cipherKeys').querySelectorAll('kbd')].forEach((el, i) => {
+    el.classList.toggle('active', state.gateUnlocked || i < state.dtmfBuffer.length);
   });
-  el.transcriptFeed.scrollTop = el.transcriptFeed.scrollHeight;
+  for (const key of $('keypad').children) key.disabled = !canPlay();
+  $('cuts').disabled = !state.interruptLog.length;
+  $('cutCount').textContent = state.interruptLog.length + (state.interruptLog.length === 1 ? ' cut' : ' cuts');
+  $('hangup').hidden = live || ended;
+  $('orderSlip').hidden = live || ended || state.history.length !== 1;
+  $('jumpKeys').hidden = live || ended;
+  $('lastReply').textContent = state.history.at(-1)?.content || 'Waiting for a call.';
+  $('lastSpeaker').textContent = ending?.title || (ended ? 'Line closed' : 'Maren Voss');
+  $('lastReply').parentElement.scrollTop = 0;
+  $('actions').hidden = live || ended;
+  $('conclusion').hidden = live || !ended;
+  $('monitorInfo').hidden = !live;
+  if (ended) {
+    $('outcome').textContent = ending?.title || 'Mission suspended';
+    $('outcomeLabel').textContent = ending ? 'Mission outcome' : 'Line closed';
+    stopListening();
+  }
+  if (live && meta.status !== 'STANDBY') {
+    $('monitorStatus').textContent = ended ? 'The call has ended. Waiting for another signed session.'
+      : 'Receiving redacted activity from a signed relay session. Payphone controls belong to the caller.';
+  }
+  if (view === 'dossier') dossier(state, meta);
 }
 
-function appendFrame(direction, frame) {
-  const row = document.createElement('div');
-  row.className = 'frame-row';
-  const cls = direction === 'IN' ? 'dir-in' : 'dir-out';
-  row.innerHTML = `<span class="${cls}">[${direction}]</span> <strong>${escapeHtml(
-    frame?.type || 'unknown'
-  )}</strong> ${escapeHtml(JSON.stringify(frame))}`;
-  el.frameInspector.prepend(row);
-  while (el.frameInspector.children.length > 40) {
-    el.frameInspector.lastElementChild.remove();
+let following = true;
+function scrollToLatest() {
+  following = true;
+  $('transcript').scrollTop = $('transcript').scrollHeight;
+}
+const feed = $('transcript');
+feed.addEventListener('scroll', () => {
+  following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 30;
+}, { passive: true });
+new ResizeObserver(() => {
+  if (following && view === 'console') scrollToLatest();
+}).observe(feed);
+
+function createMessage(row) {
+  const user = row.role === 'user';
+  const el = node('article', 'msg ' + row.role + (row.interrupted ? ' cut' : ''));
+  el.dataset.row = row.id;
+  const header = node('div', 'msg-head');
+  header.append(node('b', '', user ? (live ? 'Caller' : 'You · Handler') : 'Maren Voss'),
+    node('time', '', elapsed(meta.startedAt, row.ts)));
+  if (row.interrupted) {
+    header.append(button('[INTERRUPTED]', () => showCut(state.interruptLog[row.cutId]), 'inspect'));
+  }
+  if (row.superseded) header.append(node('small', 'muted', 'Stopped'));
+  const p = node('p', '', row.content);
+  el.append(header, p);
+  return el;
+}
+
+function renderTranscript(force = false) {
+  const atEnd = following;
+  if (force) feed.replaceChildren();
+  const existing = feed.childElementCount;
+  const start = Math.max(0, existing - 1);
+  if (existing > 0) feed.lastElementChild.remove();
+  for (const item of state.history.slice(start)) feed.append(createMessage(item));
+  tokenTarget = feed.lastElementChild?.querySelector('p');
+  if (tokenTarget && meta.speaking) tokenTarget.classList.add('cursor');
+  if (atEnd || force) scrollToLatest();
+}
+
+function observe(event) {
+  if (event.kind === 'protocol_frame') {
+    inspector.append(event.entry);
+    return;
+  }
+  if (event.kind === 'npc_token') {
+    const row = state.history.at(-1);
+    if (row?.id !== event.id) return;
+    const atEnd = following;
+    row.content += event.token;
+    tokenTarget.textContent = row.content;
+    $('lastReply').textContent = row.content;
+    if (atEnd) scrollToLatest();
+    if (demo && !live && session.active === demo && row.content.length >= 23 && event.speaking) {
+      const target = demo;
+      demo = null;
+      queueMicrotask(() => { if (session.active === target) interruptDemo(); });
+    }
+    return;
+  }
+  if (!event.state) return;
+  const initializing = event.kind === 'setup' || event.kind === 'init';
+  if (event.frames) inspector.reset(event.frames, event.xml);
+  state = event.state;
+  const { mode, status, startedAt, endedAt, callSid, speaking } = event;
+  meta = { mode, status, startedAt, endedAt, callSid, speaking };
+  if (event.kind === 'interrupt') {
+    cutUntil = performance.now() + 610;
+    audio.cancel();
+  }
+  if (event.kind === 'relay_error') notify('Relay reported an error. See the wire inspector.');
+  if (event.kind === 'init') {
+    $('monitorStatus').textContent = event.configured
+      ? 'Monitor connected. Waiting for a signed Twilio session.'
+      : 'Monitor connected. No live Twilio origin configured. Waiting for a signed test session.';
+  }
+  renderState();
+  renderTranscript(initializing);
+  if (!live && meta.status === 'ENDED' && view === 'console' && !$('dialog').open) {
+    $('conclusion').scrollIntoView({ block: 'nearest' });
+    $('restart').focus({ preventScroll: true });
+  }
+  if (!live && meta.speaking && session.active) {
+    audio.speak(session.active.planned, session.active.row.id);
+  }
+  if (event.kind === 'npc_done' || initializing) {
+    $('spoken').textContent = state.history.at(-1)?.content || '';
   }
 }
 
-function abortActiveStream() {
-  if (activeAbort) {
-    activeAbort.abort('barge-in');
-    activeAbort = null;
+function begin() {
+  demo = null;
+  stopListening();
+  audio.cancel();
+  session = new RelaySession({ observe, tokenDelayMs: 83 });
+  inspector.reset([]);
+  $('promptInput').value = '';
+  const id = crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0');
+  session.receive({ type: 'setup', sessionId: 'sim-' + id });
+  const first = state.history[0];
+  if (audio.voiceOn) audio.speak(first.content, first.id);
+}
+
+function interrupt() {
+  if (!canPlay()) return;
+  const pending = session.active;
+  const speech = audio.playing;
+  if (!pending && !speech) return;
+  const start = speech?.start ?? pending.start;
+  const prefix = speech?.prefix ?? pending?.row.content ?? speech.text;
+  return session.receive({ type: 'interrupt', utteranceUntilInterrupt: prefix,
+    durationUntilInterruptMs: Math.max(0, Math.round(performance.now() - start)) });
+}
+
+function transmit(text) {
+  if (!canPlay() || !text.trim()) return;
+  if (audio.recognition) stopListening();
+  demo = null;
+  interrupt();
+  if (!canPlay()) return;
+  session.receive({ type: 'prompt', voicePrompt: text.trim().slice(0, 600), lang: 'en-US', last: true });
+  scrollToLatest();
+}
+function interruptDemo() {
+  if (!canPlay()) return;
+  demo = null;
+  const entry = interrupt();
+  if (!entry) {
+    // The operator has pressed B while idle. Generate a real turn, then let
+    // the token observer fire a protocol interrupt on that specific job.
+    transmit('Maren, what can you see from the platform?');
+    demo = session.active;
+    return;
   }
+  transmit('Wait. How close is the patrol?');
+  showCut(entry);
 }
-
-function startCall() {
-  abortActiveStream();
-  sessionId = `sim-${Date.now()}`;
-  engine = new PersonaEngine(sessionId);
-  callActive = true;
-  callStatus = 'LIVE';
-  npcSpeaking = false;
-  currentNpcStreamBuffer = '';
-  callSeconds = 0;
-
-  clearInterval(callTimerHandle);
-  callTimerHandle = setInterval(() => {
-    callSeconds += 1;
-    const mm = String(Math.floor(callSeconds / 60)).padStart(2, '0');
-    const ss = String(callSeconds % 60).padStart(2, '0');
-    el.callTimer.textContent = `${mm}:${ss}`;
-  }, 1000);
-
-  el.wsStatusPill.textContent = 'RELAY: LIVE (BROWSER)';
-  el.startCallBtn.disabled = true;
-  el.endCallBtn.disabled = false;
-  el.interruptBtn.disabled = false;
-  el.audioStateLabel.textContent = 'CARRIER OPEN // AWAITING HANDLER';
-  el.abortLatencyLabel.textContent = 'BARGE-IN: READY';
-
-  appendFrame('IN', { type: 'setup', callSid: sessionId, reset: true });
-  renderState(engine.snapshot());
+function dial(digit) {
+  if (!canPlay()) return;
+  if (audio.recognition) stopListening();
+  demo = null;
+  interrupt();
+  if (!canPlay()) return;
+  audio.tone(digit);
+  toneUntil = performance.now() + 230;
+  session.receive({ type: 'dtmf', digit });
+  const key = $('keypad').querySelector(`[data-digit="${digit}"]`);
+  key.classList.add('pressed');
+  setTimeout(() => key.classList.remove('pressed'), 180);
+  scrollToLatest();
 }
-
-function endCall() {
-  if (!callActive) return;
-  abortActiveStream();
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  appendFrame('IN', { type: 'end' });
-  callActive = false;
-  callStatus = 'ENDED';
-  npcSpeaking = false;
-  clearInterval(callTimerHandle);
-  el.wsStatusPill.textContent = 'RELAY: STANDBY';
-  el.startCallBtn.disabled = false;
-  el.endCallBtn.disabled = true;
-  el.interruptBtn.disabled = true;
-  el.audioStateLabel.textContent = 'CARRIER IDLE // 300-3400 HZ';
+const names = ['Freq 1','Freq 2','Freq 3','Cipher','JKL','MNO','Lights','TUV','WXYZ','Bell','Silence','Status'];
+const letters = ['', 'ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQRS', 'TUV', 'WXYZ', '', '+', ''];
+[...'123456789*0#'].forEach((digit, i) => {
+  const key = button('', () => dial(digit));
+  key.dataset.digit = digit;
+  key.title = names[i];
+  key.setAttribute('aria-label', digit + ' ' + names[i]);
+  key.append(node('strong', '', digit));
+  if (letters[i]) key.append(node('small', '', letters[i]));
+  $('keypad').append(key);
+});
+for (const line of QUICK_LINES) {
+  const el = button(line.label, () => transmit(line.prompt));
+  el.title = line.prompt;
+  $('quick').append(el);
 }
-
-function ensureCallReady() {
-  if (!callActive) startCall();
-}
-
-async function sendVoicePrompt(text) {
-  const cleaned = text.trim();
-  if (!cleaned) return;
-  ensureCallReady();
-  abortActiveStream();
-
-  const frame = {
-    type: 'prompt',
-    voicePrompt: cleaned,
-    tokenDelayMs: 32,
-  };
-  appendFrame('IN', frame);
-
-  const ac = new AbortController();
-  activeAbort = ac;
-  currentNpcStreamBuffer = '';
-
-  const res = engine.processTurn(cleaned);
-  const tokens = res.text.split(/(\s+)/).filter(Boolean);
-
-  npcSpeaking = true;
-  el.interruptBtn.disabled = false;
-  el.audioStateLabel.textContent = 'MAREN TRANSMITTING // VOICE STREAM';
-
-  for (const token of tokens) {
-    if (ac.signal.aborted) return;
-    currentNpcStreamBuffer += token;
-    appendFrame('OUT', { type: 'text', token, last: false });
-    renderState(engine.snapshot(), currentNpcStreamBuffer);
-    await new Promise((resolve) => {
-      const t = setTimeout(resolve, frame.tokenDelayMs);
-      ac.signal.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(t);
-          resolve();
-        },
-        { once: true }
-      );
-    });
-  }
-
-  if (ac.signal.aborted || activeAbort !== ac) return;
-  activeAbort = null;
-  npcSpeaking = false;
-  appendFrame('OUT', { type: 'text', token: '', last: true });
-  el.audioStateLabel.textContent = 'CARRIER OPEN // AWAITING HANDLER';
-  renderState(engine.snapshot());
-  speakText(currentNpcStreamBuffer);
-  currentNpcStreamBuffer = '';
-}
-
-function triggerInterrupt() {
-  if (!callActive) return;
-  const t0 = performance.now();
-  const frame = {
-    type: 'interrupt',
-    utteranceUntilInterrupt: currentNpcStreamBuffer.trim(),
-  };
-  appendFrame('IN', frame);
-  abortActiveStream();
-  const abortElapsed = Math.max(0.05, performance.now() - t0);
-  const entry = engine.handleInterrupt({
-    utteranceUntilInterrupt: frame.utteranceUntilInterrupt,
-    bargeInAbortMs: abortElapsed,
-  });
-  currentNpcStreamBuffer = '';
-  npcSpeaking = false;
-  bargeInFlashUntil = performance.now() + 700;
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  el.abortLatencyLabel.textContent = `BARGE-IN: ${entry.bargeInAbortMs}ms`;
-  el.audioStateLabel.textContent = `INTERRUPTED: "${entry.reaction}"`;
-  renderState(engine.snapshot());
-}
-
-function sendDtmf(digit) {
-  ensureCallReady();
-  abortActiveStream();
-  appendFrame('IN', { type: 'dtmf', digit });
-  const result = engine.handleDtmf(digit);
-  appendFrame('OUT', { type: 'text', token: result.text, last: true });
-  npcSpeaking = false;
-  el.audioStateLabel.textContent = 'CARRIER OPEN // AWAITING HANDLER';
-  renderState(result.state);
-  speakText(result.text);
-}
-
-function buildDossier() {
-  const snap = engine.snapshot();
-  return {
-    classification: 'TOP SECRET // STASI-WIRETAP-1989',
-    operation: 'DEAD-DROP-ALEXANDERPLATZ',
-    generatedAt: new Date().toISOString(),
-    sessionId: redactPII(sessionId),
-    callSid: callActive || snap.turnCount > 0 ? redactPII(sessionId) : 'SIMULATOR-LOCAL',
-    callerParty: '[REDACTED_E164]',
-    calledParty: '[REDACTED_E164]',
-    status: callStatus,
-    outcome: snap.activeEnding,
-    telemetry: {
-      trust: snap.trust,
-      panic: snap.panic,
-      stealth: snap.stealth,
-      patrolMeters: snap.patrolMeters,
-      stage: snap.stage,
-      stageLabel: snap.stageLabel,
-      turnCount: snap.turnCount,
-      contradictionsCaught: snap.contradictionsCaught,
-      lightsOut: snap.lightsOut,
-      gateUnlocked: snap.gateUnlocked,
-    },
-    discoveredClues: snap.allClues.filter((c) => snap.discoveredClues.includes(c.id)),
-    interruptTelemetry: snap.interruptLog.map((item) => ({
-      ...item,
-      utteranceUntilInterrupt: redactPII(item.utteranceUntilInterrupt),
-    })),
-    transcript: snap.history.map((msg) => ({
-      role: msg.role,
-      interrupted: Boolean(msg.interrupted),
-      content: redactPII(msg.content),
-    })),
-  };
-}
-
-el.startCallBtn.addEventListener('click', startCall);
-el.endCallBtn.addEventListener('click', endCall);
-el.interruptBtn.addEventListener('click', triggerInterrupt);
-
-el.promptForm.addEventListener('submit', (e) => {
+$('promptForm').onsubmit = e => {
   e.preventDefault();
-  const val = el.promptInput.value;
-  el.promptInput.value = '';
-  void sendVoicePrompt(val);
+  transmit($('promptInput').value);
+  $('promptInput').value = '';
+};
+$('barge').onclick = interruptDemo;
+$('hangup').onclick = () => {
+  audio.cancel();
+  session.end();
+};
+$('restart').onclick = begin;
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || view !== 'console' || !canPlay() ||
+    $('dialog').open || e.target.matches('input,textarea,[contenteditable]')) return;
+  if (e.key.toLowerCase() === 'b') interruptDemo();
+  else if (/^[0-9*#]$/.test(e.key)) dial(e.key);
+  else return;
+  e.preventDefault();
 });
 
-document.querySelectorAll('.quick-btn').forEach((btn) => {
-  btn.addEventListener('click', () => void sendVoicePrompt(btn.dataset.prompt));
-});
+function micStatus(active) {
+  $('mic').setAttribute('aria-pressed', String(active));
+  $('promptInput').placeholder = active ? 'Listening…' : 'Type a message to Maren…';
+}
+function stopListening() {
+  audio.stop();
+  micStatus(false);
+}
+$('mic').disabled = !audio.Recognition;
+if (!audio.Recognition) $('mic').title = 'Speech recognition unavailable in this browser';
+$('mic').onclick = () => {
+  if (audio.recognition) return stopListening();
+  interrupt();
+  if (canPlay()) audio.listen(transmit, micStatus);
+};
 
-el.keypadGrid.addEventListener('click', (e) => {
-  const btn = e.target.closest('.dtmf-key');
-  if (!btn) return;
-  sendDtmf(btn.dataset.digit);
-});
-
-// Web Speech API Push-to-Talk Mic
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (SpeechRec) {
-  const rec = new SpeechRec();
-  rec.lang = 'en-US';
-  rec.interimResults = false;
-  rec.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    void sendVoicePrompt(transcript);
-    el.micBtn.textContent = 'MIC: PUSH TO TALK';
-  };
-  rec.onerror = () => {
-    el.micBtn.textContent = 'MIC: PUSH TO TALK';
-  };
-  el.micBtn.addEventListener('click', () => {
-    el.micBtn.textContent = 'LISTENING...';
-    rec.start();
-  });
-} else {
-  el.micBtn.disabled = true;
-  el.micBtn.textContent = 'MIC UNAVAILABLE';
+function updateAudioIcon() {
+  const enabled = audio.voiceOn || audio.tonesOn;
+  $('audioButton').replaceChildren(icon(enabled ? 'sound' : 'muted'));
+  $('audioButton').classList.toggle('amber', enabled);
 }
 
-// Dossier Modal
-el.dossierBtn.addEventListener('click', () => {
-  el.dossierPreview.textContent = JSON.stringify(buildDossier(), null, 2);
-  el.dossierModal.showModal();
-});
-el.closeModalBtn.addEventListener('click', () => el.dossierModal.close());
+function soundSettings() {
+  function toggle(text, id, checked, available, change) {
+    const el = node('label', 'switch', text + (available ? '' : ' · Unavailable'));
+    const input = node('input');
+    input.type = 'checkbox';
+    input.id = id;
+    input.checked = checked;
+    input.disabled = !available;
+    input.onchange = async () => {
+      await change(input.checked);
+      input.checked = id === 'tts' ? audio.voiceOn : audio.tonesOn;
+      updateAudioIcon();
+    };
+    el.append(input);
+    return el;
+  }
+  openDialog('Sound settings', 'sound', 'sound',
+    toggle('Maren’s voice · Browser TTS', 'tts', audio.voiceOn, audio.hasVoice, enabled => {
+      audio.voiceOn = enabled;
+      if (!enabled) return audio.cancel();
+      const row = state.history.findLast(row => row.role === 'assistant');
+      if (row) audio.speak(session.active?.planned || row.content, row.id);
+    }),
+    toggle('Payphone touch tones', 'tones', audio.tonesOn, audio.Context, async enabled => {
+      await audio.enableTones(enabled);
+      audio.tone('7');
+    }),
+    node('p', 'muted', 'Sound starts off. The mic uses your browser’s recognition service, which may process audio online. You can always type instead.'));
+}
+$('audioButton').onclick = soundSettings;
+waveform($('waveform'), now => ({ cut: now < cutUntil, tone: now < toneUntil,
+  speaking: meta.speaking || audio.playing, ended: meta.status === 'ENDED' }));
 
-// Initial hydration without any network calls
-renderState(engine.snapshot());
+function link(text, href) {
+  const el = node('a', 'button', text);
+  el.href = href;
+  if (href.startsWith('#')) el.addEventListener('click', () => $('dialog').close());
+  return el;
+}
+$('mode').onclick = () => {
+  const route = live ? link('Open browser simulator', './') : serverHere ? link('Open server monitor', './live')
+    : link('Server setup on GitHub', 'https://github.com/webinstudio-plugins/deaddrop-1989-twilio#live-twilio-conversationrelay-server');
+  openDialog('Connection mode', 'radio', 'mode',
+    label('Browser Payphone Simulator', !live ? 'green' : 'muted'),
+    node('p', '', 'Play a local call in this tab. The simulator runs the same relay engine and creates its own frames. It does not dial a phone.'),
+    label('Live Twilio ConversationRelay Server', live ? 'green' : 'muted'),
+    node('p', '', 'The Node deployment can receive signed Twilio sessions. Its read-only monitor shows redacted activity while a caller speaks or presses keys.'),
+    route);
+};
+function briefing() {
+  const hints = [
+    'Use Verify cover or say “Sparrow sent me.” Ask about the seal on the reel.',
+    'Ask Maren for the cipher. Use keys 1, 2 and 3 to listen in on the underground relays.',
+    'Press 4, 7, 2 on the keypad. The middle 7 belongs to the cipher. Press 7 separately to cut the lights.',
+    state.trust < 50 ? 'The door is open. Use Verify cover to build trust before giving the order.'
+      : 'Order extraction for the Spree route. Try a silent exit or expose the mole for a different outcome.',
+  ];
+  const outcome = ENDING_INFO[state.activeEnding];
+  openDialog('Operation DeadDrop', 'folder', 'brief',
+    label('East Berlin · 09 November 1989'),
+    node('p', '', 'You’re Maren’s handler. A Stasi patrol is closing on her payphone at Alexanderplatz. Get her and a stolen reel of microfiche through the blast door to the Spree.'),
+    label(outcome?.title || 'Your next move', 'green'), node('p', '', outcome?.line || hints[state.stage - 1]),
+    label('Voice and keypad'),
+    node('p', '', 'Talk, type, or pick a quick reply. Press B to cut Maren off. If she’s quiet, B starts a short exchange and interrupts it. Inspect any [INTERRUPTED] line to see the repair.'),
+    node('p', '', 'Use 0 for silence or # for status. The patrol advances on loud orders and bad tones. Time alone won’t hurt you.'),
+    link('See all four endings', '#dossier'));
+}
+$('helpButton').onclick = briefing;
+$('objective').onclick = briefing;
+
+async function connectMonitor() {
+  $('monitorForm').hidden = true;
+  $('monitorStatus').textContent = 'Connecting to the wiretap…';
+  try {
+    const response = await fetch('./api/health', { cache: 'no-store' });
+    if (!response.ok) throw Error();
+    if (!(await response.json()).monitorAccess) {
+      $('monitorForm').hidden = false;
+      $('monitorStatus').textContent = 'Enter the server’s wiretap secret to view the redacted call feed.';
+      return;
+    }
+    const url = new URL('/ws/wiretap', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    monitor = new WebSocket(url);
+    monitor.onmessage = event => observe(JSON.parse(event.data));
+    monitor.onclose = () => {
+      $('lineStatus').textContent = 'Offline';
+      $('lineStatus').classList.remove('green');
+      $('monitorStatus').textContent = 'Monitor disconnected. Reconnecting…';
+      setTimeout(connectMonitor, 3000);
+    };
+  } catch {
+    $('monitorStatus').textContent = 'Monitor unavailable. Check the server and reload.';
+  }
+}
+
+$('monitorForm').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const access = $('monitorKey').value;
+    $('monitorKey').value = '';
+    const res = await fetch('./api/monitor', { method: 'POST', headers: { 'X-Wiretap-Secret': access } });
+    if (!res.ok) throw Error();
+    await connectMonitor();
+  } catch { $('monitorStatus').textContent = 'Monitor access denied. Check the server configuration and key.'; }
+};
+
+if (live) {
+  $('modeName').textContent = 'Live Twilio ConversationRelay Server';
+  $('footerMode').textContent = 'Read-only monitor · Redacted feed';
+  $('audioButton').hidden = true;
+  renderState();
+  connectMonitor();
+} else begin();
+navigate();

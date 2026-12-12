@@ -1,3 +1,4 @@
+import { GREETING, PROVIDER, VOICE } from '../shared/twiml.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -24,32 +25,39 @@ export function loadDotEnv(cwd = process.cwd()) {
   }
 }
 
-export function getConfig(env = process.env) {
-  const allowedPrefixes = (env.OUTBOUND_ALLOWED_PREFIXES || '+1,+82')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
 
+function limit(raw, fallback, max) {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? Math.min(n, max) : fallback;
+}
+
+export function getConfig(env = process.env) {
+  const publicBaseUrl = (env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+  if (publicBaseUrl) {
+    const parsed = new URL(publicBaseUrl);
+    if (parsed.protocol !== 'https:' || parsed.origin !== publicBaseUrl) {
+      throw Error('PUBLIC_BASE_URL must be an HTTPS origin without credentials, path or query');
+    }
+  }
+  const host = env.HOST || '127.0.0.1';
   return {
-    port: Number.parseInt(env.PORT || '8788', 10),
-    host: env.HOST || '0.0.0.0',
-    publicBaseUrl: (env.PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
+    port: Number(env.PORT || 8788), host, publicBaseUrl,
+    production: env.NODE_ENV === 'production',
+    wiretapSecret: env.WIRETAP_SECRET || '',
     twilioAccountSid: env.TWILIO_ACCOUNT_SID || '',
     twilioAuthToken: env.TWILIO_AUTH_TOKEN || '',
     twilioPhoneNumber: env.TWILIO_PHONE_NUMBER || '',
-    skipTwilioSignature: env.SKIP_TWILIO_SIGNATURE === 'true',
-    outboundAllowedPrefixes: allowedPrefixes,
-    outboundMaxDurationSec: Number.parseInt(env.OUTBOUND_MAX_DURATION_SEC || '300', 10),
-    outboundRateLimitPerMin: Number.parseInt(env.OUTBOUND_RATE_LIMIT_PER_MIN || '5', 10),
+    outboundAllowedPrefixes: (env.OUTBOUND_ALLOWED_PREFIXES ?? '+1,+82')
+      .split(',').map(p => p.trim()).filter(p => /^\+[1-9]\d{0,14}$/.test(p)),
+    outboundMaxDurationSec: limit(env.OUTBOUND_MAX_DURATION_SEC, 300, 3600),
+    outboundRateLimitPerMin: limit(env.OUTBOUND_RATE_LIMIT_PER_MIN, 5, 60),
     outboundCallSecret: env.OUTBOUND_CALL_SECRET || '',
     openAiApiKey: env.OPENAI_API_KEY || '',
     geminiApiKey: env.GEMINI_API_KEY || '',
     llmBaseUrl: (env.LLM_BASE_URL || '').replace(/\/+$/, ''),
     llmModel: env.LLM_MODEL || '',
-    ttsVoice: env.CONVERSATION_RELAY_VOICE || 'en-US-Journey-F',
-    ttsProvider: env.CONVERSATION_RELAY_TTS_PROVIDER || 'Google',
-    welcomeGreeting:
-      env.WELCOME_GREETING ||
-      'Static clears. Keep your voice down. This is Maren Voss on Alexanderplatz Platform B. Who gave you this frequency?',
+    ttsVoice: env.CONVERSATION_RELAY_VOICE || VOICE,
+    ttsProvider: env.CONVERSATION_RELAY_TTS_PROVIDER || PROVIDER,
+    welcomeGreeting: (env.WELCOME_GREETING || GREETING).trim(),
   };
 }

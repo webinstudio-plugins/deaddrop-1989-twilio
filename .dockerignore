@@ -1,0 +1,13 @@
+*
+!package*.json
+!server/
+!server/**
+!shared/
+!shared/**
+!public/
+!public/**
+**/.env*
+**/*.mp4
+**/*.mp3
+**/.local
+**/.qa

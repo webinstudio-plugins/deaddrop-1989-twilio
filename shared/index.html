@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0e12">
+  <meta name="description" content="A voice-first espionage game. Guide courier Maren Voss out of East Berlin using one payphone, your voice and a three-tone cipher.">
+  <title>DeadDrop 1989 · Wiretap Console</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell mast">
+      <h1><img src="./mark.svg" width="37" height="37" alt=""><span>DEADDROP <b>1989</b></span></h1>
+      <nav aria-label="Mission views">
+        <a href="#console" aria-current="page" data-view="console"><i data-icon="wave"></i>Wiretap<span> Console</span></a>
+        <a href="#inspector" data-view="inspector"><i data-icon="wire"></i>Wire<span> Inspector</span></a>
+        <a href="#dossier" data-view="dossier"><i data-icon="folder"></i>Dossier</a>
+      </nav>
+      <div class="tools">
+        <button id="mode" class="mode" title="About the connection"><i data-icon="monitor"></i><span id="modeName">Browser Payphone Simulator</span><i data-icon="down"></i></button>
+        <button class="square" id="audioButton" aria-label="Sound settings" title="Sound settings"><i data-icon="muted"></i></button>
+        <button class="square" id="helpButton" aria-label="How to play" title="How to play"><i data-icon="help"></i></button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <noscript>Enable JavaScript to open the payphone simulator.</noscript>
+    <div class="context">
+      <span class="dateline"><i data-icon="pin"></i>East Berlin<span class="slash">/</span>Alexanderplatz<span class="slash">/</span>09 Nov 1989</span>
+      <button id="objective"><span class="stage-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="stage">Stage 01 / 04</span><strong id="mission">Verify contact</strong><i data-icon="next"></i></button>
+    </div>
+    <div id="view-console" class="deck">
+      <section class="panel map-panel">
+        <div class="head">
+          <h2><i data-icon="target"></i>Tactical map</h2>
+          <div class="right"><span class="eyebrow">U-Bahn · Platform B</span>
+            <button id="expandMap" class="plain" aria-label="Expand tactical map" title="Expand map"><i data-icon="expand"></i></button>
+          </div>
+        </div>
+        <div class="map" id="map"></div>
+        <div class="map-strip">
+          <button id="lights" title="Toggle floodlights with key 7"><i data-icon="lamp"></i>Floodlights <b id="lightState" class="amber">ON</b></button>
+          <button id="lock"><i data-icon="lock"></i>Blast door <b id="gateState" class="red">LOCKED</b></button>
+        </div>
+      </section>
+
+      <section class="panel intel-panel">
+        <div class="head">
+          <h2><i data-icon="folder"></i>Field intel</h2>
+          <span class="eyebrow" id="clueCount">0 / 6 clues</span>
+        </div>
+        <div class="clues" id="clues"></div>
+      </section>
+
+      <section class="panel voice-panel">
+        <div class="head">
+          <h2><i data-icon="phone"></i>Voice channel</h2>
+          <div class="right line">
+            <span class="line-status" id="lineStatus">Standby</span>
+            <time id="timer">00:00</time>
+            <button id="hangup" class="plain" aria-label="End line" title="End line"><i data-icon="hang"></i></button>
+          </div>
+        </div>
+        <div class="signal">
+          <div class="portrait"><img src="./maren.svg" width="110" height="124" alt="Illustration of courier Maren Voss"></div>
+          <div class="channel">
+            <div class="channel-title">
+              <div><div class="eyebrow">Contact · Courier</div><h3>Maren Voss</h3></div>
+              <span class="frequency"><i data-icon="radio"></i><span id="frequency">148.9 MHz</span></span>
+            </div>
+            <canvas id="waveform" width="680" height="100" aria-label="Animated voice activity"></canvas>
+          </div>
+        </div>
+        <div class="transcript-header">
+          <h3 class="eyebrow">Live transcript</h3>
+          <button id="jumpKeys" class="plain pocket">Keypad <i data-icon="down"></i></button>
+          <button id="cuts" class="plain"><i data-icon="cut"></i><span id="cutCount">0 cuts</span></button>
+        </div>
+        <div id="transcript" class="transcript" tabindex="0" role="log" aria-live="off" aria-label="Call transcript"></div>
+        <div class="order-slip" id="orderSlip" hidden><i data-icon="file"></i><p><b>Handler’s orders</b><span>Get Maren and the reel to the Spree. Use the passphrase “Sparrow sent me.”</span></p></div>
+        <span class="sr" id="spoken" aria-live="polite"></span>
+        <div class="actions" id="actions">
+          <button id="barge" class="primary" aria-keyshortcuts="B"><i data-icon="cut"></i>Trigger Mid-Sentence Barge-In<kbd>B</kbd></button>
+          <div class="quick-label eyebrow">Quick replies</div>
+          <div id="quick" class="quick"></div>
+          <form id="promptForm">
+            <button type="button" id="mic" class="plain" aria-label="Speak to Maren" aria-pressed="false" title="Use microphone"><i data-icon="mic"></i></button>
+            <input id="promptInput" maxlength="600" aria-label="Message to Maren" placeholder="Type a message to Maren…" autocomplete="off">
+            <button class="send" id="transmit" aria-label="Send message" title="Send message"><i data-icon="send"></i></button>
+          </form>
+        </div>
+        <div class="conclusion" id="conclusion" hidden>
+          <div class="eyebrow" id="outcomeLabel">Line closed</div>
+          <h3 id="outcome"></h3>
+          <div class="button-row"><button class="primary" id="restart"><i data-icon="reset"></i>New mission</button><a href="#dossier" class="button"><i data-icon="folder"></i>Open dossier</a></div>
+        </div>
+        <div class="monitor-info" id="monitorInfo" hidden>
+          <h3>Read-only monitor</h3>
+          <p id="monitorStatus" role="status">Connecting to the wiretap…</p>
+          <form id="monitorForm" hidden>
+            <input type="password" placeholder="Monitor access key" aria-label="Monitor access key" id="monitorKey" autocomplete="off" required>
+            <button class="primary">Connect</button>
+          </form>
+          <a class="button" href="./">Open browser simulator</a>
+        </div>
+      </section>
+
+      <section class="panel telemetry">
+        <div class="head">
+          <h2><i data-icon="pulse"></i>Telemetry</h2>
+          <span id="emotion" class="eyebrow">Guarded</span>
+        </div>
+        <div class="meters" id="meters"></div>
+      </section>
+
+      <section class="panel phone-panel">
+        <div class="head">
+          <h2><i data-icon="dial"></i>Payphone</h2>
+          <span class="eyebrow">DTMF</span>
+          <button id="jumpVoice" class="pocket plain">Voice <i data-icon="down"></i></button>
+        </div>
+        <div class="pocket key-reply" tabindex="0"><b class="eyebrow green" id="lastSpeaker">Maren Voss</b><p id="lastReply"></p></div>
+        <div class="keypad" id="keypad" role="group" aria-label="Payphone keypad"></div>
+        <div class="dial-guide">
+          <div><span><kbd>1–3</kbd> Freqs</span><span><kbd>7</kbd> Lights</span></div>
+          <div><span><kbd>0</kbd> Silence</span><span><kbd>#</kbd> Status</span></div>
+          <div id="cipherGuide"><span>Blast door cipher</span><strong id="cipherKeys"><kbd>4</kbd><i data-icon="next"></i><kbd>7</kbd><i data-icon="next"></i><kbd>2</kbd></strong></div>
+        </div>
+      </section>
+    </div>
+
+    <section id="view-inspector" hidden>
+      <div class="view-title">
+        <div><div class="eyebrow amber">Twilio ConversationRelay</div><h2>Wire inspector</h2></div>
+        <div class="right"><span class="eyebrow" id="frameCount"></span>
+          <button id="follow" aria-pressed="true"><i data-icon="pulse"></i>Follow</button>
+        </div>
+      </div>
+      <div class="inspector-grid">
+        <section class="panel frames-panel">
+          <div class="filters" id="filters" role="group" aria-label="Filter protocol frames"></div>
+          <div class="frame-scroll" id="frameScroll">
+            <table aria-label="Protocol frames">
+              <thead><tr><th>No.</th><th>Elapsed</th><th>Dir</th><th>Type</th><th>Payload</th></tr></thead>
+              <tbody id="frameRows"></tbody>
+            </table>
+            <p id="noFrames" class="empty" hidden>No matching frames yet. <a href="#console">Return to the console</a></p>
+          </div>
+        </section>
+        <div class="inspector-side">
+          <section class="panel">
+            <div class="head"><h2><i data-icon="wire"></i>Frame JSON</h2>
+              <div class="right"><span class="eyebrow" id="frameTitle"></span>
+                <button class="plain" id="copyFrame" aria-label="Copy JSON"><i data-icon="copy"></i></button></div>
+            </div>
+            <pre id="frameJSON" tabindex="0"></pre>
+          </section>
+          <section class="panel">
+            <div class="head"><h2><i data-icon="file"></i>TwiML</h2>
+              <div class="right"><span class="eyebrow" id="xmlSource">Webhook template</span>
+                <button class="plain" id="copyXML" aria-label="Copy TwiML"><i data-icon="copy"></i></button></div>
+            </div>
+            <pre id="twiml" tabindex="0"></pre>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-dossier" hidden>
+      <div class="view-title">
+        <div><div class="eyebrow amber">After-action briefing</div><h2>Intelligence dossier</h2></div>
+        <div class="button-row"><button id="print"><i data-icon="print"></i>Print briefing</button>
+          <button class="primary" id="export"><i data-icon="download"></i>Export JSON</button></div>
+      </div>
+      <div class="dossier-grid">
+        <section class="panel timeline-panel">
+          <div class="head"><h2><i data-icon="time"></i>Mission timeline</h2><span id="eventCount" class="eyebrow"></span></div>
+          <ol id="timeline" tabindex="0"></ol>
+        </section>
+        <div class="case-notes">
+          <section class="panel">
+            <div class="head"><h2><i data-icon="folder"></i>Clue register</h2><span class="eyebrow" id="intelTotal"></span></div>
+            <div id="intelList"></div>
+          </section>
+          <section class="panel">
+            <div class="head"><h2><i data-icon="tunnel"></i>Endings</h2><span class="eyebrow">4 routes</span></div>
+            <div id="endings"></div>
+          </section>
+        </div>
+        <section class="panel checksum-panel">
+          <div class="head"><h2><i data-icon="shield"></i>Integrity check</h2><span class="eyebrow">SHA-256</span></div>
+          <div class="checksum-body">
+            <div class="eyebrow">Canonical JSON checksum</div>
+            <output id="hash"></output>
+            <div class="button-row">
+              <button id="verify"><i data-icon="check"></i>Verify JSON</button>
+              <button id="tamper">Simulate tamper</button>
+            </div>
+            <p id="verdict" role="status"></p>
+            <div class="between"><h3 class="eyebrow">PII-redacted JSON</h3><button class="plain" id="loadFile" title="Verify a local JSON export">Open file</button></div>
+            <input id="dossierFile" type="file" accept=".json,application/json" hidden>
+            <pre id="dossierPreview" tabindex="0"></pre>
+          </div>
+        </section>
+      </div>
+      <section id="printReport"></section>
+    </section>
+  </main>
+  <footer class="shell">
+    <span><i data-icon="radio"></i>Twilio ConversationRelay</span><span id="footerMode">Local simulation · No phone call</span>
+    <span>DD–89 <span class="slash">/</span> V2.0</span>
+  </footer>
+
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <div class="head">
+      <h2 id="dialogTitle"></h2>
+      <button class="plain" id="closeDialog" aria-label="Close dialog" autofocus><i data-icon="close"></i></button>
+    </div>
+    <div id="dialogBody"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 204" fill="#141616">
+  <title>Maren Voss in a turned-up coat, looking over her shoulder</title>
+  <defs>
+    <pattern id="ink" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(26)">
+      <rect width="1.25" height="3" fill="#181714"/>
+    </pattern>
+    <pattern id="lines" width="8" height="3" patternUnits="userSpaceOnUse">
+      <rect width="8" height="1" fill="#080e12" opacity=".25"/>
+    </pattern>
+    <linearGradient id="paper" x2="1" y2=".7">
+      <stop stop-color="#805324"/><stop offset=".53" stop-color="#ffcf79"/><stop offset="1" stop-color="#c18438"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h180v204H0z"/>
+  <path fill="url(#ink)" opacity=".6" d="M0 0h180v204H0z"/>
+  <path d="M0 40h180v1H0zm0 36h180v1H0zm0 36h180v1H0zm0 36h180v1H0z" opacity=".53"/>
+  <path d="M0 204v-17l24-14 10-44-10 4Q7 106 22 60l-8 14Q25 13 78 7L65 5Q106 0 124 17q22 3 27 35l3 17-9 21-11 56-8 16 28-11 8 27 18 14v12Z"/>
+  <!-- Side-lit cheek and jaw -->
+  <path fill="#ffcd7e" d="M122 30q18 16 17 39l-2 19 11 21-10 5-2 11-5 13-4 14q-2 6-9 5l-29-9-19-18-10-22-8-3 5-35 38-33Z"/>
+  <path fill="#b57631" d="M124 35 89 80l-9 17 13 7-7 16 15 21 20 16-28-6-24-19-11-32-10-17 45-56Z"/>
+  <path fill="url(#ink)" d="M120 36 92 77l-9 12 23 9-12 10-4 12 11 16 23 20-4 2-40-9-23-43-6-32Z"/>
+  <path d="m139 76-1 5-6-1-8 3 3-5 7-3zM85 82q13-12 30-2l2 4-16-3-14 4Zm8 10q12-9 21-2l3 6-9-5-11 4zm36-3 9-4-3 5-5 3z"/>
+  <path fill="#fff0bc" d="M98 93q9-6 15 0l-7 2Zm31-3 7-2-2 3Z"/>
+  <path d="M109 90a3 3 0 1 0 .5 0m24-3a2.2 2.2 0 1 0 .5 0M116 95l-1-5-10-3 10 1 5 10-10 2zM95 92l-6-3 7 1Zm31-12 1 13 9 16-9 2 5-4-8-12Z"/>
+  <path d="M120 114q4-6 9 0l10-1-10 4-5-3Zm0 13 6-3 4 1 4-1 2 2-7 2-16 1zm-6 2 10 4h9l-9 3zM88 117l12 14-2-12 17-14-23 5Z"/>
+  <path fill="url(#ink)" d="m111 132 9 11 13-6-13 2Z"/>
+  <path d="M123 30Q99 64 68 81q-11 17 3 42l2-21q4 32 26 48l-23-12 10 14-40-14-28-36L40 38l58-22Z"/>
+  <path fill="#cf9545" d="M66 104q-17-24-17 0 5 22 18 22l-5-10-6-5q-6-18 9 0z"/>
+  <g fill="none" stroke="#d79b4e">
+    <path d="M26 82Q29 28 78 17M21 75Q36 22 79 13M35 62Q54 19 95 13M46 69Q64 27 102 19M64 74q41-31 53-49M44 89Q104 30 113 23M71 76l35-30M128 22q16 12 18 36M34 136Q18 113 31 83m9 13q-4 29 9 38m7-7-5-8M69 89l-2 14m11 5-2 6M90 78l-6 7"/>
+    <path stroke-width="2" d="M46 54q12-22 35-28M67 60l19-21M30 99l-2 12m3 9 7 11"/>
+    <path stroke="#151614" stroke-width="2" d="M80 89q30-32 45-62m-35 45 36-40M82 94q-8 28 12 44M37 39q21-31 67-28m26 10q20 9 23 43"/>
+  </g>
+  <path fill="#eca84d" d="m26 143 2-14 41 19 37 39 4 17H89l-47-44Zm92 61 30-45 10-6 6 31-6-23-30 43Z"/>
+  <path d="m27 133 39 19 35 37 3 15H90l-64-63Z"/>
+  <path fill="url(#ink)" d="m35 144 46 28 28 32H89Zm93 60 25-45 10 35Z"/>
+  <path fill="#c8873e" d="m0 185 42-21 31 40h-6l-29-33zm116-23 10 1-17 14-18-25Z"/>
+  <path d="m72 139 29 41-26-24-48-26 33 3Z"/>
+  <path stroke="#bc8546" fill="none" d="m6 197 36-20 18 27m96-26 22 14M85 168l25 25 36-37"/>
+  <path fill="url(#lines)" d="M0 0h180v204H0z"/>
+</svg>

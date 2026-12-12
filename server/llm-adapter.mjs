@@ -1,12 +1,5 @@
-/**
- * Optional zero-cost / bring-your-own-key streaming LLM adapter.
- * Falls back cleanly to the deterministic PersonaEngine when no API key is present.
- */
-
-function tokenizeForSpeech(text) {
-  const tokens = text.match(/\S+\s*/g);
-  return tokens && tokens.length > 0 ? tokens : [text];
-}
+import { redactPII } from '../shared/dossier.mjs';
+import { isOverride } from '../shared/persona-engine.mjs';
 
 export function detectLlmProvider(config) {
   if (config.llmBaseUrl && config.openAiApiKey) return 'custom-openai';
@@ -15,9 +8,37 @@ export function detectLlmProvider(config) {
   return 'deterministic';
 }
 
+// Providers send one JSON value per data line. Network chunks may split any
+// line or UTF-8 character. Never use half of a malformed answer as dialogue.
+async function* events(response, signal) {
+  if (!response.ok || !response.body) throw Error('Narrator unavailable');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let buffer = '', bytes = 0;
+  function parse(line) {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') return null;
+    if (data) return JSON.parse(data);
+  }
+  for await (const chunk of response.body) {
+    if (signal.aborted) return;
+    bytes += chunk.byteLength;
+    if (bytes > 131072) throw Error('Narrator response too large');
+    const lines = (buffer + decoder.decode(chunk, { stream: true })).split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      const event = parse(line.trim());
+      if (event === null) return;
+      if (event) yield event;
+    }
+  }
+  const final = parse((buffer + decoder.decode()).trim());
+  if (final && !signal.aborted) yield final;
+}
+
 async function* streamOpenAiCompatible({ url, apiKey, model, messages, signal }) {
   const res = await fetch(url, {
-    method: 'POST',
+    method: 'POST', redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
@@ -32,39 +53,14 @@ async function* streamOpenAiCompatible({ url, apiKey, model, messages, signal })
     signal,
   });
 
-  if (!res.ok || !res.body) {
-    throw new Error(`LLM HTTP ${res.status}`);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    if (signal?.aborted) break;
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const data = trimmed.slice(5).trim();
-      if (data === '[DONE]') return;
-      try {
-        const parsed = JSON.parse(data);
-        const delta = parsed.choices?.[0]?.delta?.content;
-        if (delta) yield delta;
-      } catch {
-        // Ignore partial SSE JSON chunks
-      }
-    }
+  for await (const event of events(res, signal)) {
+    const delta = event.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string') yield delta;
   }
 }
 
 async function* streamGemini({ apiKey, model, systemPrompt, history, callerText, signal }) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
   const contents = history.slice(-8).map((item) => ({
     role: item.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: item.content }],
@@ -72,8 +68,8 @@ async function* streamGemini({ apiKey, model, systemPrompt, history, callerText,
   contents.push({ role: 'user', parts: [{ text: callerText }] });
 
   const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
@@ -82,118 +78,43 @@ async function* streamGemini({ apiKey, model, systemPrompt, history, callerText,
     signal,
   });
 
-  if (!res.ok || !res.body) {
-    throw new Error(`Gemini HTTP ${res.status}`);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  while (true) {
-    if (signal?.aborted) break;
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      try {
-        const parsed = JSON.parse(trimmed.slice(5).trim());
-        const partText = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (partText) yield partText;
-      } catch {
-        // Ignore partial chunks
-      }
+  for await (const event of events(res, signal)) {
+    for (const part of event.candidates?.[0]?.content?.parts || []) {
+      if (!part.thought && typeof part.text === 'string') yield part.text;
     }
   }
 }
 
-/**
- * Stream NPC response tokens with AbortController support for true barge-in.
- */
-export async function streamNpcReply({
-  engine,
-  callerText,
-  config,
-  signal,
-  tokenDelayMs = 12,
-  onToken,
-}) {
-  // Always compute deterministic state update & fallback text first so clues/stages/endings stay 100% consistent.
-  const deterministic = engine.processTurn(callerText);
+// Models may add colour on otherwise unrecognised turns. Buffer SSE until a
+// complete short reply passes the output checks, then use the same token stream.
+// The caller cannot use a model response to mutate the mission or end a call.
+export function optionalNarrator(config) {
   const provider = detectLlmProvider(config);
-
-  if (provider !== 'deterministic' && deterministic.ending === 'NONE') {
-    try {
-      const systemPrompt = engine.buildLlmSystemPrompt();
-      let accumulated = '';
-      const stream =
-        provider === 'gemini'
-          ? streamGemini({
-              apiKey: config.geminiApiKey,
-              model: config.llmModel || 'gemini-2.5-flash',
-              systemPrompt,
-              history: engine.history.slice(0, -1),
-              callerText,
-              signal,
-            })
-          : streamOpenAiCompatible({
-              url: `${config.llmBaseUrl || 'https://api.openai.com/v1'}/chat/completions`,
-              apiKey: config.openAiApiKey,
-              model: config.llmModel || 'gpt-4o-mini',
-              messages: [
-                { role: 'system', content: systemPrompt },
-                ...engine.history.slice(-8, -1).map((h) => ({ role: h.role, content: h.content })),
-                { role: 'user', content: callerText },
-              ],
-              signal,
-            });
-
-      for await (const chunk of stream) {
-        if (signal?.aborted) return { text: accumulated, aborted: true, provider };
-        const clean = engine.formatVoiceSpeech(chunk);
-        if (clean) {
-          accumulated += (accumulated && !accumulated.endsWith(' ') ? ' ' : '') + clean;
-          await onToken(chunk);
-        }
-      }
-
-      if (accumulated.trim()) {
-        engine.history[engine.history.length - 1].content = accumulated.trim();
-        return { text: accumulated.trim(), aborted: false, provider };
-      }
-    } catch (err) {
-      if (signal?.aborted || err?.name === 'AbortError') {
-        return { text: '', aborted: true, provider };
-      }
-      // Graceful fallback to deterministic speech
-    }
-  }
-
-  const tokens = tokenizeForSpeech(deterministic.text);
-  let emitted = '';
-  for (const token of tokens) {
-    if (signal?.aborted) {
-      return { text: emitted.trim(), aborted: true, provider: 'deterministic' };
-    }
-    emitted += token;
-    await onToken(token);
-    if (tokenDelayMs > 0) {
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, tokenDelayMs);
-        signal?.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true }
-        );
+  if (provider === 'deterministic') return null;
+  return async (engine, abort) => {
+    const signal = AbortSignal.any([abort, AbortSignal.timeout(4000)]);
+    const systemPrompt = engine.buildLlmSystemPrompt();
+    const callerText = redactPII(engine.history.at(-2).content);
+    const history = engine.history.slice(-10, -2)
+      .filter(h => h.content.trim() && !isOverride(h.content))
+      .map(h => ({ role: h.role, content: redactPII(h.content) }));
+    const stream = provider === 'gemini'
+      ? streamGemini({ apiKey: config.geminiApiKey, model: config.llmModel || 'gemini-2.5-flash',
+        systemPrompt, history, callerText, signal })
+      : streamOpenAiCompatible({
+        url: `${config.llmBaseUrl || 'https://api.openai.com/v1'}/chat/completions`,
+        apiKey: config.openAiApiKey, model: config.llmModel || 'gpt-4o-mini',
+        messages: [{ role: 'system', content: systemPrompt }, ...history,
+          { role: 'user', content: callerText }], signal,
       });
+    let reply = '';
+    for await (const text of stream) {
+      reply += text;
+      if (signal.aborted || reply.length > 240) return null;
     }
-  }
-
-  return { text: deterministic.text, aborted: Boolean(signal?.aborted), provider: 'deterministic' };
+    reply = reply.trim();
+    if (signal.aborted || !reply || isOverride(reply) || redactPII(reply) !== reply ||
+        /[<>{}\[\]*_`#\d]|\b(ai|assistant|rules?|prompt|extracted|extraction|surrender|compromised|double agent|ghost|unlock\w*|open|win|won|system)\b/i.test(reply)) return null;
+    return reply;
+  };
 }
