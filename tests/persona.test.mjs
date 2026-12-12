@@ -66,6 +66,14 @@ test('late cover verification knows the door has already opened', () => {
   assert.match(e.history.at(-1).content, /way is clear/);
   assert.doesNotMatch(e.history.at(-1).content, /open the service door/);
 });
+test('a door opened at 49 trust asks for verification until the courier accepts the cover', () => {
+  const e = play('472', 'Extract now');
+  assert.equal(e.trust, 49);
+  assert.equal(e.snapshot().stageLabel, 'Verify cover');
+  assert.equal(e.stage, 4);
+  e.processTurn(QUICK_LINES[0].prompt);
+  assert.equal(e.snapshot().stageLabel, 'Order extraction');
+});
 test('all six clues reveal a different final secret on the Spree', () => {
   const e = play(QUICK_LINES[0].prompt, '123472', 'Extract now');
   assert.equal(e.activeEnding, 'EXTRACTED');

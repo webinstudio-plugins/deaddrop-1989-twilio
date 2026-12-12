@@ -246,16 +246,40 @@ test('typed shortcuts remain text, unsafe HTML is inert and override orders fail
 test('resize keeps the latest reply visible while following a long transcript', async t => {
   const p = await open(t, sizes[0], { hasTouch:true });
   await keys(p, '77123');
-  await p.setViewportSize(sizes[2]);
-  await p.waitForFunction(() => {
-    const el = document.querySelector('#transcript');
-    return el.scrollHeight - el.clientHeight - el.scrollTop < 3;
-  });
+  for (const size of [sizes[2], sizes[1], sizes[2]]) {
+    await p.setViewportSize(size);
+    await p.waitForFunction(() => {
+      const el = document.querySelector('#transcript');
+      return el.scrollHeight - el.clientHeight - el.scrollTop < 3;
+    });
+  }
   assert.match(await p.locator('.msg p').last().textContent(), /green flare/);
   await p.locator('#jumpKeys').tap();
   assert.match(await read(p, '#lastReply'), /green flare/);
   await p.locator('#jumpVoice').tap();
   await p.locator('#barge').waitFor();
+});
+test('a reader who scrolled back through history stays there on resize', async t => {
+  const p = await open(t);
+  await keys(p, '77123');
+  await p.locator('#transcript').evaluate(el => new Promise(resolve => {
+    el.addEventListener('scroll', () => requestAnimationFrame(() => resolve()), { once:true });
+    el.scrollTop = 0;
+  }));
+  await p.setViewportSize(sizes[2]);
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await p.locator('#transcript').evaluate(el => el.scrollTop), 0);
+});
+test('mobile objective and extraction refusal agree when a caller tries the cipher first', async t => {
+  const p = await open(t, sizes[2]);
+  await keys(p, '472');
+  await p.getByRole('button', { name:'Extract now' }).click();
+  await settled(p);
+  assert.equal(await read(p, '#trust'), '49');
+  assert.equal(await read(p, '#mission'), 'Verify cover');
+  await p.getByRole('button', { name:'Verify cover', exact:true }).click();
+  await settled(p);
+  assert.equal(await read(p, '#mission'), 'Order extraction');
 });
 test('mobile failure at the keypad brings the result and restart into the viewport', async t => {
   const p = await open(t, sizes[2]);

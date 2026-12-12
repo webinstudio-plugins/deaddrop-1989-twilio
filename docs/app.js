@@ -179,15 +179,21 @@ function renderState() {
 }
 
 let following = true;
+const feed = $('transcript');
+let observedWidth, observedHeight;
 function scrollToLatest() {
   following = true;
-  $('transcript').scrollTop = $('transcript').scrollHeight;
+  feed.scrollTop = feed.scrollHeight;
 }
-const feed = $('transcript');
 feed.addEventListener('scroll', () => {
+  // Chromium can deliver a pending scroll after line wrapping changes, but
+  // before ResizeObserver runs. That is not a reader leaving the bottom.
+  if (!feed.clientWidth || feed.clientWidth !== observedWidth || feed.clientHeight !== observedHeight) return;
   following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 30;
 }, { passive: true });
 new ResizeObserver(() => {
+  observedWidth = feed.clientWidth;
+  observedHeight = feed.clientHeight;
   if (following && view === 'console') scrollToLatest();
 }).observe(feed);
 

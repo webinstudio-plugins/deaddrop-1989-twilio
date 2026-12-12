@@ -375,7 +375,8 @@ export class PersonaEngine {
       breathHeld, dtmfBuffer, activeRelayFreq, turnCount, lastInterruptReaction } = this;
     return {
       sessionId, npcName: 'Maren Voss', location: 'U-Bahn Platform B · Alexanderplatz (Nov 1989)',
-      ...this.levels(), stage, stageKey: STAGES[stage - 1].key, stageLabel: STAGES[stage - 1].label,
+      ...this.levels(), stage, stageKey: STAGES[stage - 1].key,
+      stageLabel: gateUnlocked && this.trust < 50 ? 'Verify cover' : STAGES[stage - 1].label,
       discoveredClues: [...this.discoveredClues], allClues: ALL_CLUES,
       contradictionsCaught, activeEnding, lightsOut, gateUnlocked, breathHeld, dtmfBuffer,
       activeRelayFreq, turnCount, lastInterruptReaction, interruptLog: [...this.interruptLog],

@@ -234,7 +234,7 @@ footer .icon { color:var(--muted) }
 #cuts:disabled { color:var(--muted) }
 .transcript {
   flex:1; overflow-y:auto; overscroll-behavior:contain; padding:5px var(--pad) 12px;
-  min-height:0; scrollbar-width:thin; scroll-padding-top:4px; overflow-wrap:anywhere;
+  min-height:0; scrollbar-width:thin; scroll-padding-top:4px; overflow-wrap:anywhere; overflow-anchor:none;
 }
 .msg { margin-bottom:17px; padding:0 0 0 14px; border-left:2px solid #3f806e }
 .msg.user { border-color:#306485 }
