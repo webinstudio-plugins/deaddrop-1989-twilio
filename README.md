@@ -132,6 +132,8 @@ flowchart LR
 
 The [shared relay](./shared/relay.mjs) consumes [ConversationRelay messages](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages). `setup` records the TwiML greeting once. Only final `prompt` messages advance a turn. `dtmf` uses the same [persona engine](./shared/persona-engine.mjs). A nonfatal `error` appears on the wire and in the timeline. Each completed reply sends exactly one final `text` with `last: true`. A completed mission sends `end` with its outcome after a playback grace period on the server.
 
+On a call, Twilio reports the words heard before interruption. The simulator constructs its own interrupt frame from browser speech word boundaries when available, otherwise from the text delivered so far.
+
 1. Maren’s intended sentence stays outside the transcript. Streaming commits each token with its original spaces.
 2. An `interrupt` cancels the active job through `AbortController`. The transcript is replaced with the exact `utteranceUntilInterrupt`, including an empty prefix, a split word or trailing space. The log retains `durationUntilInterruptMs` and the discarded suffix. If the reported wording differs from the plan, the suffix is marked unavailable.
 3. A frightened Maren flinches. A trusted handler gets a tactical pivot. Her reaction leads the next reply once. Only the game engine can award clues or choose an ending. The optional [AI adapter](./server/llm-adapter.mjs) receives redacted context for unrecognized speech, buffers provider events and checks the result before speaking. A provider error or timeout falls back to an authored line.

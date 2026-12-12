@@ -236,6 +236,7 @@ footer .icon { color:var(--muted) }
   flex:1; overflow-y:auto; overscroll-behavior:contain; padding:5px var(--pad) 12px;
   min-height:0; scrollbar-width:thin; scroll-padding-top:4px; overflow-wrap:anywhere; overflow-anchor:none;
 }
+#messages { display:flow-root }
 .msg { margin-bottom:17px; padding:0 0 0 14px; border-left:2px solid #3f806e }
 .msg.user { border-color:#306485 }
 .msg.cut { border-color:#803138 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, sampleSetup, prompt, cut, digit, until, synthetic } from './helpers.mjs';
 import { verifyDossier } from '../shared/dossier.mjs';
@@ -150,6 +151,54 @@ test('wiretap captures both directions, mid-token prefix repair and emotional fo
   const log = observer.frames.filter(f => f.kind === 'protocol_frame');
   assert.ok(log.some(f => f.entry.type === 'interrupt' && f.entry.direction === 'IN'));
   assert.ok(log.some(f => f.entry.type === 'text' && f.entry.direction === 'OUT'));
+});
+
+test('a signed call cancels a pending local SSE provider and never speaks its partial answer', async t => {
+  const providerKey = synthetic();
+  const requests = [];
+  let cancelled = false;
+  const delta = content => 'data: ' + JSON.stringify({ choices:[{ delta:{ content } }] }) + '\r\n\r\n';
+  const provider = createServer(async (req, res) => {
+    let body = '';
+    for await (const bytes of req) body += bytes;
+    requests.push({ path:req.url, body, authenticated:req.headers.authorization === 'Bearer ' + providerKey });
+    res.writeHead(200, { 'Content-Type':'text/event-stream' });
+    if (requests.length === 1) {
+      res.write(delta('Cold metal '));
+      return res.end(delta('and stale rain.') + 'data: [DONE]\n\n');
+    }
+    res.on('close', () => { cancelled = true; });
+    res.write(delta('This answer is incomplete.'));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(resolve => provider.close(resolve));
+  });
+  const srv = await fixture(t, { OPENAI_API_KEY:providerKey,
+    LLM_BASE_URL:'http://127.0.0.1:' + provider.address().port + '/v1' });
+  const monitor = await srv.socket('/ws/wiretap');
+  const relay = await srv.socket();
+  relay.send(sampleSetup);
+  relay.send(prompt('How does the air smell? Call ' + sampleSetup.from));
+  await relay.wait(rows => rows.at(-1)?.last);
+  assert.equal(relay.frames.map(f => f.token).join(''), 'Cold metal and stale rain.');
+  assert.equal(requests[0].path, '/v1/chat/completions');
+  assert.equal(requests[0].authenticated, true);
+  relay.send(prompt('What do you remember from childhood?'));
+  await until(() => requests.length === 2, 'second provider request');
+  relay.send(cut('', 0));
+  await until(() => cancelled, 'HTTP provider stream cancellation');
+  await monitor.wait(rows => rows.some(r => r.kind === 'interrupt' && r.entry.aborted));
+  relay.send(digit('0'));
+  await relay.wait(rows => rows.at(-1)?.token?.includes('Holding my breath'));
+  const data = await srv.get('/api/dossier');
+  assert.equal(data.interruptTelemetry.at(-1).utteranceUntilInterrupt, '');
+  assert.equal(data.transcript.at(-3).content, '');
+  assert.ok(await verifyDossier(data));
+  const trace = JSON.stringify([requests, data, monitor.frames, relay.frames]);
+  for (const value of [sampleSetup.from, providerKey, 'This answer is incomplete.']) assert.ok(!trace.includes(value));
 });
 
 test('rapid 7 and 4-7-2 on the real socket preserve darkness and unlock the gate', async t => {

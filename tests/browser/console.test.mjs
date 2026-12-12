@@ -248,10 +248,17 @@ test('resize keeps the latest reply visible while following a long transcript', 
   await keys(p, '77123');
   for (const size of [sizes[2], sizes[1], sizes[2]]) {
     await p.setViewportSize(size);
-    await p.waitForFunction(() => {
+    const placement = await p.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
       const el = document.querySelector('#transcript');
-      return el.scrollHeight - el.clientHeight - el.scrollTop < 3;
+      const box = el.getBoundingClientRect();
+      const last = el.querySelector('.msg:last-child p').getBoundingClientRect();
+      return { width:innerWidth, top:el.scrollTop, bottom:el.scrollHeight - el.clientHeight,
+        height:box.height, missing:last.bottom - box.bottom, clipped:box.top - last.top };
     });
+    assert.equal(placement.width, size.width);
+    assert.ok(Math.abs(placement.bottom - placement.top) < 3, JSON.stringify(placement));
+    assert.ok(placement.missing <= 0 && placement.clipped <= 0, JSON.stringify(placement));
   }
   assert.match(await p.locator('.msg p').last().textContent(), /green flare/);
   await p.locator('#jumpKeys').tap();

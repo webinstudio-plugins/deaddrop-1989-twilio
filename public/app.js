@@ -180,22 +180,41 @@ function renderState() {
 
 let following = true;
 const feed = $('transcript');
-let observedWidth, observedHeight;
+const messages = $('messages');
+let lastBottom = 0;
+let resizeFrame = 0;
+const bottom = () => feed.scrollHeight - feed.clientHeight;
 function scrollToLatest() {
   following = true;
-  feed.scrollTop = feed.scrollHeight;
+  lastBottom = bottom();
+  feed.scrollTop = lastBottom;
 }
 feed.addEventListener('scroll', () => {
-  // Chromium can deliver a pending scroll after line wrapping changes, but
-  // before ResizeObserver runs. That is not a reader leaving the bottom.
-  if (!feed.clientWidth || feed.clientWidth !== observedWidth || feed.clientHeight !== observedHeight) return;
-  following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 30;
+  if (!feed.clientWidth || resizeFrame) return;
+  // While a resize is in flight the scroll range can change before the
+  // browser delivers its resize notification. Keep the previous intent.
+  if (following && lastBottom !== bottom()) return scrollToLatest();
+  following = bottom() - feed.scrollTop < 30;
 }, { passive: true });
-new ResizeObserver(() => {
-  observedWidth = feed.clientWidth;
-  observedHeight = feed.clientHeight;
+function maintainPosition() {
   if (following && view === 'console') scrollToLatest();
-}).observe(feed);
+}
+const reflow = new ResizeObserver(maintainPosition);
+reflow.observe(feed);
+reflow.observe(messages);
+window.addEventListener('resize', () => {
+  // The layout viewport and its scroll offsets can settle in separate frames.
+  // Restore the tail only if the reader was already following it.
+  if (!following || view !== 'console') return;
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    maintainPosition();
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      maintainPosition();
+    });
+  });
+});
 
 function createMessage(row) {
   const user = row.role === 'user';
@@ -215,12 +234,12 @@ function createMessage(row) {
 
 function renderTranscript(force = false) {
   const atEnd = following;
-  if (force) feed.replaceChildren();
-  const existing = feed.childElementCount;
+  if (force) messages.replaceChildren();
+  const existing = messages.childElementCount;
   const start = Math.max(0, existing - 1);
-  if (existing > 0) feed.lastElementChild.remove();
-  for (const item of state.history.slice(start)) feed.append(createMessage(item));
-  tokenTarget = feed.lastElementChild?.querySelector('p');
+  if (existing > 0) messages.lastElementChild.remove();
+  for (const item of state.history.slice(start)) messages.append(createMessage(item));
+  tokenTarget = messages.lastElementChild?.querySelector('p');
   if (tokenTarget && meta.speaking) tokenTarget.classList.add('cursor');
   if (atEnd || force) scrollToLatest();
 }
