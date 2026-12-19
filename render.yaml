@@ -3,10 +3,12 @@ services:
     name: deaddrop-1989-twilio
     runtime: docker
     plan: free
-    healthCheckPath: /api/health
+    healthCheckPath: /healthz
     envVars:
       - key: PORT
         value: "8788"
+      - key: CUDA_VISIBLE_DEVICES
+        value: ""
       - key: PUBLIC_BASE_URL
         sync: false
       - key: WIRETAP_SECRET

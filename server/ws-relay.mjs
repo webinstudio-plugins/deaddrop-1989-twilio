@@ -120,7 +120,21 @@ export class RelayHub {
         else this.relay(ws);
       });
     });
-    server.on('close', () => clearTimeout(this.purge));
+    const heartbeat = setInterval(() => {
+      for (const wss of [relayWss, wiretapWss]) for (const ws of wss.clients) {
+        if (ws.waitingForPong) ws.terminate();
+        else if (ws.readyState === WebSocket.OPEN) {
+          ws.waitingForPong = true;
+          ws.once('pong', () => { ws.waitingForPong = false; });
+          ws.ping();
+        }
+      }
+    }, 30000);
+    heartbeat.unref();
+    server.on('close', () => {
+      clearInterval(heartbeat);
+      clearTimeout(this.purge);
+    });
     return { relayWss, wiretapWss };
   }
 }

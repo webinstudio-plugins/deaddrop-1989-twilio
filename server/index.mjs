@@ -90,7 +90,7 @@ export function createDeadDropServer(customEnv = null, { requestCall = fetch } =
     const { method } = req;
     const pathname = req.url.split('?')[0];
     const read = method === 'GET' || method === 'HEAD';
-    if (pathname === '/api/health' && read) {
+    if (['/api/health', '/health', '/healthz'].includes(pathname) && read) {
       return json(res, 200, {
         ok: true, status: 'online', npcName: 'Maren Voss', version: '2.0.0',
         twilioConfigured: !!(config.publicBaseUrl && config.twilioAuthToken),

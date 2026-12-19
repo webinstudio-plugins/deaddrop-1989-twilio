@@ -32,7 +32,11 @@ function limit(raw, fallback, max) {
 }
 
 export function getConfig(env = process.env) {
-  const publicBaseUrl = (env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+  const rawBase = env.PUBLIC_BASE_URL
+    || env.RENDER_EXTERNAL_URL
+    || (env.RENDER_EXTERNAL_HOSTNAME ? `https://${env.RENDER_EXTERNAL_HOSTNAME}` : '')
+    || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : '');
+  const publicBaseUrl = rawBase.replace(/\/+$/, '');
   if (publicBaseUrl) {
     const parsed = new URL(publicBaseUrl);
     if (parsed.protocol !== 'https:' || parsed.origin !== publicBaseUrl) {
@@ -54,6 +58,8 @@ export function getConfig(env = process.env) {
     outboundCallSecret: env.OUTBOUND_CALL_SECRET || '',
     openAiApiKey: env.OPENAI_API_KEY || '',
     geminiApiKey: env.GEMINI_API_KEY || '',
+    anthropicApiKey: env.ANTHROPIC_API_KEY || '',
+    anthropicBaseUrl: (env.ANTHROPIC_BASE_URL || '').replace(/\/+$/, ''),
     llmBaseUrl: (env.LLM_BASE_URL || '').replace(/\/+$/, ''),
     llmModel: env.LLM_MODEL || '',
     ttsVoice: env.CONVERSATION_RELAY_VOICE || VOICE,

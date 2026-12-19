@@ -5,6 +5,7 @@ export function detectLlmProvider(config) {
   if (config.llmBaseUrl && config.openAiApiKey) return 'custom-openai';
   if (config.openAiApiKey) return 'openai';
   if (config.geminiApiKey) return 'gemini';
+  if (config.anthropicApiKey) return 'anthropic';
   return 'deterministic';
 }
 
@@ -85,6 +86,40 @@ async function* streamGemini({ apiKey, model, systemPrompt, history, callerText,
   }
 }
 
+async function* streamAnthropic({ apiKey, baseUrl, model, systemPrompt, history, callerText, signal }) {
+  const endpoint = `${baseUrl || 'https://api.anthropic.com/v1'}/messages`;
+  const messages = [
+    ...history.slice(-8).map((item) => ({
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content: item.content,
+    })),
+    { role: 'user', content: callerText },
+  ];
+  const res = await fetch(endpoint, {
+    method: 'POST', redirect: 'error',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model,
+      stream: true,
+      max_tokens: 110,
+      temperature: 0.75,
+      system: systemPrompt,
+      messages,
+    }),
+    signal,
+  });
+
+  for await (const event of events(res, signal)) {
+    if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && typeof event.delta.text === 'string') {
+      yield event.delta.text;
+    }
+  }
+}
+
 // Models may add colour on otherwise unrecognised turns. Buffer SSE until a
 // complete short reply passes the output checks, then use the same token stream.
 // The caller cannot use a model response to mutate the mission or end a call.
@@ -101,12 +136,15 @@ export function optionalNarrator(config) {
     const stream = provider === 'gemini'
       ? streamGemini({ apiKey: config.geminiApiKey, model: config.llmModel || 'gemini-2.5-flash',
         systemPrompt, history, callerText, signal })
-      : streamOpenAiCompatible({
-        url: `${config.llmBaseUrl || 'https://api.openai.com/v1'}/chat/completions`,
-        apiKey: config.openAiApiKey, model: config.llmModel || 'gpt-4o-mini',
-        messages: [{ role: 'system', content: systemPrompt }, ...history,
-          { role: 'user', content: callerText }], signal,
-      });
+      : provider === 'anthropic'
+        ? streamAnthropic({ apiKey: config.anthropicApiKey, baseUrl: config.anthropicBaseUrl,
+          model: config.llmModel || 'claude-3-5-haiku-latest', systemPrompt, history, callerText, signal })
+        : streamOpenAiCompatible({
+          url: `${config.llmBaseUrl || 'https://api.openai.com/v1'}/chat/completions`,
+          apiKey: config.openAiApiKey, model: config.llmModel || 'gpt-4o-mini',
+          messages: [{ role: 'system', content: systemPrompt }, ...history,
+            { role: 'user', content: callerText }], signal,
+        });
     let reply = '';
     for await (const text of stream) {
       reply += text;
